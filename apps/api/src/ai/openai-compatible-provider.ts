@@ -52,7 +52,9 @@ export class OpenAiCompatibleProvider implements AiProvider {
 }
 
 // The text pieces of a server-sent-events stream of completion chunks.
-async function* textOf(body: ReadableStream<Uint8Array>): AsyncIterable<string> {
+async function* textOf(
+  body: ReadableStream<Uint8Array>,
+): AsyncIterable<string> {
   const decoder = new TextDecoder();
   let buffered = '';
   for await (const part of body) {

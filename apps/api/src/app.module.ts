@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ActivityModule } from './activity/activity.module.js';
+import { AiModule } from './ai/ai.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
@@ -22,6 +23,7 @@ import { webAppModules } from './web-app.module.js';
     StorageModule,
     AuthModule,
     ProjectsModule,
+    AiModule,
     ActivityModule,
     BoardsModule,
     CardsModule,

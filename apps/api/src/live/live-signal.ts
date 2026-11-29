@@ -1,7 +1,7 @@
 // What the server tells a browser over the live connection: only that
 // something changed, never text or names (docs/api.md, "Live updates").
 // The browser reloads the data itself, through the normal checks.
-export type LiveSignalType = 'card' | 'board' | 'chats' | 'message';
+export type LiveSignalType = 'card' | 'board' | 'chats' | 'message' | 'project';
 
 export interface LiveSignal {
   type: LiveSignalType;
@@ -36,6 +36,12 @@ export function messageSignal(
   by: string | null,
 ): LiveSignal {
   return { type: 'message', boardId, chatId, messageId, by };
+}
+
+// Something about the project changed (AI switched on or off): sent to every
+// board of the project.
+export function projectSignal(boardId: string, by: string | null): LiveSignal {
+  return { type: 'project', boardId, by };
 }
 
 // The connection id a browser sends with a save (header X-Live-Connection),

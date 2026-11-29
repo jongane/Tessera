@@ -235,6 +235,11 @@ export const liveRules: Record<string, Rule> = {
   'PATCH messages/:messageId': changesMessage,
   'DELETE messages/:messageId': deletesMessage,
 
+  // AI switched on or off: every chat panel of the project shows or hides
+  // Summarise (decision 16).
+  'PUT projects/:projectId/ai': (c) => async () => {
+    await c.live.sendProject(c.by, c.params['projectId']!);
+  },
   'DELETE projects/:projectId/members/:userId': (c) => async () => {
     await c.live.leaveProject(c.params['projectId']!, c.params['userId']!);
   },

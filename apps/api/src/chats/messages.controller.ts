@@ -63,6 +63,7 @@ export class MessagesController {
       body.body,
       body.id,
       body.fileIds,
+      body.aiSummary,
     );
     // Sending the same message again answers with the one already saved.
     response.status(created ? 201 : 200);

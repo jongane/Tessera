@@ -118,6 +118,7 @@ export class MessagesService {
     body: string,
     id?: string,
     fileIds: string[] = [],
+    isAiSummary = false,
   ): Promise<{ message: MessageView; created: boolean }> {
     await this.findVisibleChat(userId, chatId);
     if (id !== undefined) {
@@ -128,7 +129,15 @@ export class MessagesService {
       const row = await retryOnCollision(
         () =>
           this.prisma.$transaction((tx) =>
-            this.saveWithFiles(tx, userId, chatId, body, id, fileIds),
+            this.saveWithFiles(
+              tx,
+              userId,
+              chatId,
+              body,
+              id,
+              fileIds,
+              isAiSummary,
+            ),
           ),
         collision,
       );
@@ -158,6 +167,7 @@ export class MessagesService {
     body: string,
     id: string | undefined,
     fileIds: string[],
+    isAiSummary: boolean,
   ): Promise<MessageRow> {
     // Locked, so a file cannot be sent twice or swept while it is sent.
     const locked = await tx.$queryRaw<{ id: string }[]>`
@@ -169,7 +179,7 @@ export class MessagesService {
       throw new BadRequestException(A_FILE_IS_GONE);
     }
     const message = await tx.message.create({
-      data: { id, chatId, authorId: userId, body },
+      data: { id, chatId, authorId: userId, body, isAiSummary },
     });
     await tx.file.updateMany({
       where: { id: { in: fileIds } },
