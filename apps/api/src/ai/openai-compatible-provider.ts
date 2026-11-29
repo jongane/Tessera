@@ -1,0 +1,84 @@
+import {
+  AiUnavailableError,
+  type AiProvider,
+  type SummariseInput,
+} from './ai-provider.js';
+
+export interface OpenAiCompatibleOptions {
+  model: string;
+  baseUrl: string;
+  apiKey?: string | undefined;
+}
+
+// Any server that speaks the OpenAI chat completions API (Ollama, LM Studio,
+// vLLM), by plain HTTP.
+export class OpenAiCompatibleProvider implements AiProvider {
+  constructor(private readonly options: OpenAiCompatibleOptions) {}
+
+  async *summarise(input: SummariseInput): AsyncIterable<string> {
+    try {
+      const response = await fetch(
+        `${this.options.baseUrl.replace(/\/+$/, '')}/v1/chat/completions`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(this.options.apiKey
+              ? { authorization: `Bearer ${this.options.apiKey}` }
+              : {}),
+          },
+          body: JSON.stringify({
+            model: this.options.model,
+            stream: true,
+            messages: [
+              { role: 'system', content: input.instructions },
+              { role: 'user', content: input.transcript },
+            ],
+          }),
+          ...(input.signal ? { signal: input.signal } : {}),
+        },
+      );
+      if (!response.ok || !response.body) {
+        throw new Error('bad answer');
+      }
+      yield* textOf(response.body);
+    } catch (error) {
+      if (input.signal?.aborted) {
+        throw error;
+      }
+      throw new AiUnavailableError();
+    }
+  }
+}
+
+// The text pieces of a server-sent-events stream of completion chunks.
+async function* textOf(body: ReadableStream<Uint8Array>): AsyncIterable<string> {
+  const decoder = new TextDecoder();
+  let buffered = '';
+  for await (const part of body) {
+    buffered += decoder.decode(part, { stream: true });
+    const lines = buffered.split('\n');
+    buffered = lines.pop() ?? '';
+    for (const line of lines) {
+      const text = textInLine(line);
+      if (text) {
+        yield text;
+      }
+    }
+  }
+  const last = textInLine(buffered + decoder.decode());
+  if (last) {
+    yield last;
+  }
+}
+
+function textInLine(line: string): string {
+  const data = line.trim();
+  if (!data.startsWith('data:') || data === 'data: [DONE]') {
+    return '';
+  }
+  const chunk = JSON.parse(data.slice(5)) as {
+    choices?: { delta?: { content?: string | null } }[];
+  };
+  return chunk.choices?.[0]?.delta?.content ?? '';
+}
