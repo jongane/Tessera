@@ -48,7 +48,7 @@ describe('Chat summaries (e2e)', () => {
   describe('who can ask (criteria 10 to 12)', () => {
     // 10
     it('streams the summary to a project member', async () => {
-      const { cara, general } = await aiScenario(app);
+      const { cara, general } = await aiScenario(app, prisma);
 
       const response = await summarise(cara.agent, general.id);
 
@@ -60,7 +60,7 @@ describe('Chat summaries (e2e)', () => {
 
     // 10
     it('streams the summary to the project admin, for a card’s chat too', async () => {
-      const { ana, cardChat } = await aiScenario(app);
+      const { ana, cardChat } = await aiScenario(app, prisma);
 
       const response = await summarise(ana.agent, cardChat.id);
 
@@ -70,7 +70,7 @@ describe('Chat summaries (e2e)', () => {
 
     // 10
     it('sends the text as it is written, not when it is finished', async () => {
-      const { cara, general } = await aiScenario(app);
+      const { cara, general } = await aiScenario(app, prisma);
       const release = provider.hold();
 
       const stream = await streamSummary(app, cara.agent, general.id);
@@ -93,7 +93,7 @@ describe('Chat summaries (e2e)', () => {
 
     // 10
     it('gives someone who is not in the project 404, as other chat routes do, and asks the AI nothing', async () => {
-      const { ben, general } = await aiScenario(app);
+      const { ben, general } = await aiScenario(app, prisma);
 
       await summarise(ben.agent, general.id).expect(404);
       await summarise(ben.agent, UNKNOWN_ID).expect(404);
@@ -104,7 +104,7 @@ describe('Chat summaries (e2e)', () => {
 
     // 10
     it('needs a signed-in person', async () => {
-      const { general } = await aiScenario(app);
+      const { general } = await aiScenario(app, prisma);
 
       await request(app.getHttpServer())
         .post(`/api/chats/${general.id}/summary`)
@@ -139,7 +139,7 @@ describe('Chat summaries (e2e)', () => {
 
     // 11
     it('gives 403 again once an admin has switched AI off', async () => {
-      const { ana, cara, general, project } = await aiScenario(app);
+      const { ana, cara, general, project } = await aiScenario(app, prisma);
       await summarise(cara.agent, general.id);
       expect(provider.calls).toHaveLength(1);
       await ana.agent
@@ -153,7 +153,7 @@ describe('Chat summaries (e2e)', () => {
 
     // 11
     it('does not let AI on in one project open another project’s chats', async () => {
-      const { ana, general, board } = await aiScenario(app);
+      const { ana, general, board } = await aiScenario(app, prisma);
       const other = (
         await ana.agent
           .post('/api/projects')
@@ -182,7 +182,7 @@ describe('Chat summaries (e2e)', () => {
     // cuts the connection, so the reader sees an error and not a normal end;
     // the web app then shows "The summary stopped early. Try again."
     it('keeps the text sent so far and then breaks the connection instead of ending normally', async () => {
-      const { cara, general } = await aiScenario(app);
+      const { cara, general } = await aiScenario(app, prisma);
       provider.mode = 'fails-midway';
       const release = provider.hold();
 
@@ -231,7 +231,7 @@ describe('Chat summaries (e2e)', () => {
   describe('focus and since (criterion 16)', () => {
     // 16
     it('puts the focus words in the instructions the AI gets', async () => {
-      const { cara, general } = await aiScenario(app);
+      const { cara, general } = await aiScenario(app, prisma);
 
       const response = await summarise(cara.agent, general.id, {
         focus: 'invoice, deadline',
@@ -244,7 +244,7 @@ describe('Chat summaries (e2e)', () => {
 
     // 16
     it('adds nothing about focus when none is given', async () => {
-      const { cara, general } = await aiScenario(app);
+      const { cara, general } = await aiScenario(app, prisma);
 
       await summarise(cara.agent, general.id, {});
       await summarise(cara.agent, general.id, { focus: 'invoice' });
@@ -255,7 +255,7 @@ describe('Chat summaries (e2e)', () => {
 
     // Decision 20
     it('trims the focus words before they reach the instructions', async () => {
-      const { cara, general } = await aiScenario(app);
+      const { cara, general } = await aiScenario(app, prisma);
 
       await summarise(cara.agent, general.id, { focus: '   zebra   ' });
 
@@ -267,7 +267,7 @@ describe('Chat summaries (e2e)', () => {
 
     // Decision 20
     it('treats blank focus words as no focus at all', async () => {
-      const { cara, general } = await aiScenario(app);
+      const { cara, general } = await aiScenario(app, prisma);
 
       await summarise(cara.agent, general.id, {});
       const blank = await summarise(cara.agent, general.id, {
@@ -283,7 +283,7 @@ describe('Chat summaries (e2e)', () => {
 
     // 16
     it('takes 200 characters of focus and refuses 201 with "Use at most 200 characters"', async () => {
-      const { cara, general } = await aiScenario(app);
+      const { cara, general } = await aiScenario(app, prisma);
 
       const ok = await summarise(cara.agent, general.id, {
         focus: 'x'.repeat(200),
@@ -301,7 +301,7 @@ describe('Chat summaries (e2e)', () => {
 
     // 16
     it('refuses a NUL character in the focus words with 400 and the shared message', async () => {
-      const { cara, general } = await aiScenario(app);
+      const { cara, general } = await aiScenario(app, prisma);
 
       const response = await summarise(cara.agent, general.id, {
         focus: 'in\u0000voice',
@@ -314,7 +314,7 @@ describe('Chat summaries (e2e)', () => {
 
     // 16
     it('refuses a since that is not a date-time, and fields it does not know, with 400', async () => {
-      const { cara, general } = await aiScenario(app);
+      const { cara, general } = await aiScenario(app, prisma);
 
       await summarise(cara.agent, general.id, { since: 'yesterday' }).expect(
         400,
@@ -369,7 +369,7 @@ describe('Chat summaries (e2e)', () => {
 
     // Decision 20
     it('lets a summary be posted after AI has been switched off', async () => {
-      const { ana, cara, general, project } = await aiScenario(app);
+      const { ana, cara, general, project } = await aiScenario(app, prisma);
       const summary = await summarise(cara.agent, general.id);
       await ana.agent
         .put(`/api/projects/${project.id}/ai`)
@@ -385,7 +385,7 @@ describe('Chat summaries (e2e)', () => {
 
     // 21
     it('gives an ordinary message isAiSummary false', async () => {
-      const { cara, general } = await aiScenario(app);
+      const { cara, general } = await aiScenario(app, prisma);
 
       const plain = await cara.agent
         .post(`/api/chats/${general.id}/messages`)
@@ -402,7 +402,7 @@ describe('Chat summaries (e2e)', () => {
 
     // 21
     it('refuses an aiSummary that is not true or false', async () => {
-      const { cara, general } = await aiScenario(app);
+      const { cara, general } = await aiScenario(app, prisma);
 
       await cara.agent
         .post(`/api/chats/${general.id}/messages`)

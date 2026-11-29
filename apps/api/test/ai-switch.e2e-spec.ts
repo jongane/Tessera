@@ -160,8 +160,9 @@ describe('The AI switch (e2e)', () => {
     it('saves the person and time of the latest switch-on', async () => {
       const { ana, cara, project } = await setUp();
       await ana.agent
-        .post(`/api/projects/${project.id}/members`)
-        .send({ email: 'cara@example.com', role: 'ADMIN' });
+        .patch(`/api/projects/${project.id}/members/${cara.user.id}`)
+        .send({ role: 'ADMIN' })
+        .expect(200);
       await ana.agent
         .put(`/api/projects/${project.id}/ai`)
         .send({ enabled: true });
@@ -241,13 +242,16 @@ describe('The AI switch (e2e)', () => {
 
     // 8, decision 16
     it('sends a project signal for every board of the project, and none to another project’s boards', async () => {
-      const { ana, project, board, anaLive, caraLive } = await liveSetUp();
+      const { ana, cara, project, board, anaLive, caraLive } =
+        await liveSetUp();
       const second = (
         await ana.agent
           .post(`/api/projects/${project.id}/boards`)
           .send({ name: 'Sprint 2' })
       ).body as { id: string };
-      expect(await join(caraLive, second.id)).toBe(true);
+      // A connection is in one board's room at a time: one per board.
+      const caraSecond = await connect(app, cookieOf(cara.agent));
+      expect(await join(caraSecond, second.id)).toBe(true);
       const other = (
         await ana.agent
           .post('/api/projects')
@@ -266,19 +270,21 @@ describe('The AI switch (e2e)', () => {
         .set(LIVE_HEADER, anaLive.id)
         .send({ enabled: true });
 
+      const projectSignals = (client: typeof caraLive) =>
+        client.signals.filter((s) => s.type === 'project');
       await until(
-        () => caraLive.signals.filter((s) => s.type === 'project').length >= 2,
+        () =>
+          projectSignals(caraLive).length >= 1 &&
+          projectSignals(caraSecond).length >= 1,
         'a project signal for each of the two boards',
       );
       await quiet();
-      const signals = caraLive.signals.filter((s) => s.type === 'project');
-      expect(signals).toHaveLength(2);
-      expect(signals).toEqual(
-        expect.arrayContaining([
-          { type: 'project', boardId: board.id, by: anaLive.id },
-          { type: 'project', boardId: second.id, by: anaLive.id },
-        ]),
-      );
+      expect(projectSignals(caraLive)).toEqual([
+        { type: 'project', boardId: board.id, by: anaLive.id },
+      ]);
+      expect(projectSignals(caraSecond)).toEqual([
+        { type: 'project', boardId: second.id, by: anaLive.id },
+      ]);
       expect(elsewhere.signals).toEqual([]);
     });
 

@@ -1,4 +1,5 @@
 import { http, HttpResponse } from 'msw'
+import { vi } from 'vitest'
 
 // The fake API for AI (AI PR A), for the tests of the settings page and the
 // chat panel. The shapes follow the plan "ai-summaries-plan.md" (API):
@@ -56,16 +57,6 @@ export function streamedSummary() {
         // The app stopped reading (Stop), so the piece goes nowhere.
       }
     },
-    // The connection breaks while the text is being written (the API cuts
-    // it when the AI service drops out): the reader gets an error, not a
-    // normal end.
-    breakOff() {
-      try {
-        controller?.error(new TypeError('network error'))
-      } catch {
-        // Already stopped.
-      }
-    },
     // The AI has finished.
     end() {
       try {
@@ -93,4 +84,36 @@ export function wholeSummary(text: string) {
     },
   )
   return { handler, requests }
+}
+
+// A summary whose connection is cut after `text` has arrived, as when the API
+// drops the connection because the AI service gave out while it was writing:
+// reading the body fails with a network error (msw turns a broken stream into
+// a normal end, so this stands in for fetch itself, for the summary request
+// only). Call `restore()` when the test is done.
+export function summaryCutAfter(text: string) {
+  const realFetch = globalThis.fetch
+  const encoder = new TextEncoder()
+  const spy = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (!url.includes('/summary')) {
+        return realFetch(input, init)
+      }
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(text))
+        },
+        pull() {
+          return new Promise((_, reject) =>
+            setTimeout(() => reject(new TypeError('network error')), 20),
+          )
+        },
+      })
+      return new Response(body, {
+        headers: { 'content-type': 'text/plain; charset=utf-8' },
+      })
+    })
+  return { restore: () => spy.mockRestore() }
 }

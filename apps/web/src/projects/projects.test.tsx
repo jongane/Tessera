@@ -17,6 +17,7 @@ const website: Project = {
   code: 'WEB',
   timeZone: 'UTC',
   relationColours: DEFAULT_RELATION_COLOURS,
+  aiEnabled: false,
   createdAt: '2026-10-30T09:00:00.000Z',
 }
 

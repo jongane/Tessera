@@ -139,7 +139,7 @@ export type AiApp = INestApplication<App>;
 // boardScenario with AI switched on for project WEB, plus the board's general
 // chat and the card's own chat. Ana is the project's admin, Cara a plain
 // member, Ben not a member. The server must have AI set up (startAiApp).
-export async function aiScenario(app: AiApp) {
+export async function aiScenario(app: AiApp, prisma?: PrismaService) {
   const scenario = await boardScenario(app);
   const { ana, board, card, project } = scenario;
   const chats = (await ana.agent.get(`/api/boards/${board.id}/chats`)).body as {
@@ -155,6 +155,18 @@ export async function aiScenario(app: AiApp) {
     .send({ enabled: true });
   if (![200, 204].includes(on.status)) {
     throw new Error(`Switching AI on gave ${on.status}`);
+  }
+  // Pass `prisma` to give each chat one old message, so there is something
+  // to summarise (a chat with no messages gives 400).
+  if (prisma) {
+    for (const chat of [general, cardChat]) {
+      await seedMessage(prisma, {
+        chatId: chat.id,
+        authorId: scenario.ana.user.id,
+        body: 'An early note',
+        at: '2026-10-01T09:00:00.000Z',
+      });
+    }
   }
   return { ...scenario, general, cardChat };
 }

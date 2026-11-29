@@ -16,6 +16,7 @@ import {
   claude,
   notSetUp,
   streamedSummary,
+  summaryCutAfter,
   wholeSummary,
 } from '../test/fake-ai'
 import { live } from '../test/fake-live'
@@ -352,26 +353,24 @@ describe('The summary panel (criterion 27)', () => {
 
   // 27, decision 19
   it('keeps the text so far and says "The summary stopped early. Try again." when the writing breaks off', async () => {
-    const api = streamedSummary()
-    server.use(api.handler)
-    const { user } = await open()
-    await ask(user)
-    await waitFor(() => expect(api.requests).toHaveLength(1))
-    api.write('Half of the summary')
-    const panel = await summaryPanel()
-    await within(panel).findByText(/Half of the summary/)
+    const cut = summaryCutAfter('Half of the summary')
+    try {
+      const { user } = await open()
+      await ask(user)
+      const panel = await summaryPanel()
 
-    api.breakOff()
-
-    expect(await within(panel).findByRole('alert')).toHaveTextContent(
-      'The summary stopped early. Try again.',
-    )
-    expect(panel).toHaveTextContent('Half of the summary')
-    expect(
-      within(panel).queryByRole('button', { name: 'Stop' }),
-    ).not.toBeInTheDocument()
-    expect(within(panel).getByRole('button', { name: 'Close' })).toBeVisible()
-    await expectNoAccessibilityProblems(panel)
+      expect(await within(panel).findByRole('alert')).toHaveTextContent(
+        'The summary stopped early. Try again.',
+      )
+      expect(panel).toHaveTextContent('Half of the summary')
+      expect(
+        within(panel).queryByRole('button', { name: 'Stop' }),
+      ).not.toBeInTheDocument()
+      expect(within(panel).getByRole('button', { name: 'Close' })).toBeVisible()
+      await expectNoAccessibilityProblems(panel)
+    } finally {
+      cut.restore()
+    }
   })
 
   // 27

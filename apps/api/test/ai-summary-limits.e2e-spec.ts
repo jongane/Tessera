@@ -51,7 +51,7 @@ describe('Summary limits and the audit log (e2e)', () => {
   // A long chat: 15 messages of about 480 characters, a day apart, more than
   // the 6000 characters this app may send. The last day alone is short enough.
   async function longChat() {
-    const scenario = await aiScenario(app);
+    const scenario = await aiScenario(app, prisma);
     for (let day = 1; day <= 15; day++) {
       await seedMessage(prisma, {
         chatId: scenario.general.id,
@@ -136,7 +136,7 @@ describe('Summary limits and the audit log (e2e)', () => {
 
   describe('the hourly limit (criterion 18)', () => {
     async function shortChat() {
-      const scenario = await aiScenario(app);
+      const scenario = await aiScenario(app, prisma);
       await seedMessage(prisma, {
         chatId: scenario.general.id,
         authorId: scenario.ana.user.id,
@@ -252,7 +252,7 @@ describe('Summary limits and the audit log (e2e)', () => {
       const started = await startAiApp({ requestsPerHour: 2 });
       try {
         await resetDatabase(started.prisma);
-        const { cara, general } = await aiScenario(started.app);
+        const { cara, general } = await aiScenario(started.app, started.prisma);
 
         for (let i = 0; i < 2; i++) {
           const ok = await summarise(cara.agent, general.id);
@@ -282,7 +282,7 @@ describe('Summary limits and the audit log (e2e)', () => {
 
   describe('the audit log (criterion 19)', () => {
     async function shortChat() {
-      const scenario = await aiScenario(app);
+      const scenario = await aiScenario(app, prisma);
       await seedMessage(prisma, {
         chatId: scenario.general.id,
         authorId: scenario.ana.user.id,
@@ -388,7 +388,7 @@ describe('Summary limits and the audit log (e2e)', () => {
       });
       try {
         await resetDatabase(started.prisma);
-        const { cara, general } = await aiScenario(started.app);
+        const { cara, general } = await aiScenario(started.app, started.prisma);
 
         await summarise(cara.agent, general.id);
 
