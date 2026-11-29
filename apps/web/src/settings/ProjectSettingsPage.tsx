@@ -7,6 +7,7 @@ import { useProjectByCode } from '../api/projects'
 import { NotFoundPage } from '../app/NotFoundPage'
 import { Alert } from '../ui/Alert'
 import { Loading } from '../ui/Loading'
+import { AiSection } from './AiSection'
 import { LabelsSection } from './LabelsSection'
 import { MembersSection } from './MembersSection'
 import { ProjectCodeSection } from './ProjectCodeSection'
@@ -15,7 +16,7 @@ import { TimeZoneSection } from './TimeZoneSection'
 
 // /WEB/settings (docs/web-app.md, sections 1 and 2). Every member can open
 // it. Only project admins can change members, the code, the time zone and
-// the relationship colours, and rename, recolour or delete labels; anyone
+// the relationship colours and AI, and rename, recolour or delete labels; anyone
 // can add a label or leave.
 export function ProjectSettingsPage() {
   const { code = '' } = useParams()
@@ -62,6 +63,7 @@ export function ProjectSettingsPage() {
       <ProjectCodeSection project={data} isAdmin={isAdmin} />
       <TimeZoneSection project={data} isAdmin={isAdmin} />
       <RelationColoursSection project={data} isAdmin={isAdmin} />
+      <AiSection project={data} isAdmin={isAdmin} />
     </div>
   )
 }

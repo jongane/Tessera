@@ -23,6 +23,8 @@ export class ApiError extends Error {
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   body?: unknown
+  // Stops the request, e.g. when a person presses Stop.
+  signal?: AbortSignal
 }
 
 const UNREACHABLE =
@@ -32,8 +34,21 @@ const UNREACHABLE =
 // because the web app and the API share one address (docs/adr/0001).
 export async function api<T>(
   path: string,
-  { method = 'GET', body }: RequestOptions = {},
+  options: RequestOptions = {},
 ): Promise<T> {
+  const response = await apiResponse(path, options)
+  if (response.status === 204) {
+    return undefined as T
+  }
+  return (await response.json()) as T
+}
+
+// Like api(), for an answer that is read as it arrives (a summary being
+// written). A refusal (4xx or 5xx) throws an ApiError, as with api().
+export async function apiResponse(
+  path: string,
+  { method = 'GET', body, signal }: RequestOptions = {},
+): Promise<Response> {
   let response: Response
   try {
     response = await fetch(new URL(`/api${path}`, window.location.origin), {
@@ -41,18 +56,19 @@ export async function api<T>(
       credentials: 'same-origin',
       headers: requestHeaders(method, body !== undefined),
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     })
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error
+    }
     throw new ApiError(0, UNREACHABLE)
   }
   if (!response.ok) {
     const body = await errorBody(response)
     throw new ApiError(response.status, errorMessage(response, body), body)
   }
-  if (response.status === 204) {
-    return undefined as T
-  }
-  return (await response.json()) as T
+  return response
 }
 
 // Every save says which live connection (tab) made it, so that tab can
