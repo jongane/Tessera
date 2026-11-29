@@ -1,0 +1,502 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { describe, expect, it } from 'vitest'
+import { expectNoAccessibilityProblems } from '../test/a11y'
+import {
+  chatPanel,
+  general,
+  messageList,
+  messageWith,
+  openChat,
+  releasePlan,
+  typeInto,
+} from '../test/chat-panel'
+import {
+  aiServer,
+  claude,
+  notSetUp,
+  streamedSummary,
+  wholeSummary,
+} from '../test/fake-ai'
+import { live } from '../test/fake-live'
+import { message } from '../test/fake-messages'
+import { website } from '../test/fixtures'
+import { apiError, server } from '../test/server'
+
+// AI PR A, the chat panel (plan "ai-summaries-plan.md", "Web app" and
+// acceptance criteria 25 to 31): the Summarise button and dialog, the summary
+// panel, Post to chat, and the "AI summary" tag.
+//
+// What these tests assume the screen is called (the plan describes the
+// behaviour; the names are the tester's choice, to be confirmed):
+//   - a note "AI is on for this project" and a button "Summarise" in the chat
+//     panel;
+//   - the dialog "Summarise this chat": radios "Whole chat" (the default) and
+//     "Since", a date box "Since date", a text box "Focus on" and the button
+//     "Summarise";
+//   - the summary panel, a region "AI summary" in the chat panel, with the
+//     buttons "Stop" (while it is being written), "Post to chat", "Copy" and
+//     "Close", and errors shown as an alert in it;
+//   - a posted summary has the text "AI summary" in its message.
+const SUMMARY = 'The team agreed to ship on Friday.'
+
+const aiOn = { ...website, aiEnabled: true }
+
+// Opens the board on the general chat, with AI on for the project and set up
+// on the server unless said otherwise.
+async function open({
+  project = aiOn,
+  server: info = claude,
+  ...options
+}: {
+  project?: typeof website
+  server?: Parameters<typeof aiServer>[0]
+} & Parameters<typeof openChat>[0] = {}) {
+  server.use(aiServer(info))
+  const app = openChat({ project, ...options })
+  await messageList()
+  return app
+}
+
+type User = Awaited<ReturnType<typeof open>>['user']
+
+function summariseButton() {
+  return within(chatPanel()).getByRole('button', { name: 'Summarise' })
+}
+
+// Opens the dialog; `fill` may pick a range and focus words; then asks.
+async function ask(
+  user: User,
+  {
+    since,
+    focus,
+  }: {
+    since?: string
+    focus?: string
+  } = {},
+) {
+  await user.click(summariseButton())
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Summarise this chat',
+  })
+  if (since) {
+    await user.click(within(dialog).getByRole('radio', { name: 'Since' }))
+    await typeInto(user, within(dialog).getByLabelText('Since date'), since)
+  }
+  if (focus) {
+    await typeInto(
+      user,
+      within(dialog).getByRole('textbox', { name: 'Focus on' }),
+      focus,
+    )
+  }
+  await user.click(within(dialog).getByRole('button', { name: 'Summarise' }))
+  return dialog
+}
+
+async function summaryPanel() {
+  return within(chatPanel()).findByRole('region', { name: 'AI summary' })
+}
+
+describe('The AI note and the Summarise button (criterion 25)', () => {
+  // 25
+  it('shows "AI is on for this project" and Summarise when AI is on', async () => {
+    await open()
+
+    expect(
+      within(chatPanel()).getByText(/AI is on for this project/),
+    ).toBeVisible()
+    expect(summariseButton()).toBeVisible()
+  })
+
+  // 25
+  it('shows neither when AI is off for the project', async () => {
+    await open({ project: website })
+
+    expect(
+      within(chatPanel()).queryByText(/AI is on for this project/),
+    ).not.toBeInTheDocument()
+    expect(
+      within(chatPanel()).queryByRole('button', { name: 'Summarise' }),
+    ).not.toBeInTheDocument()
+    // Not just slow to appear: it comes once AI is on (criterion 31).
+    server.use(
+      http.get('/api/projects/by-code/WEB', () => HttpResponse.json(aiOn)),
+      http.get(`/api/projects/${website.id}`, () => HttpResponse.json(aiOn)),
+    )
+    await live.projectChanged()
+    expect(
+      await within(chatPanel()).findByRole('button', { name: 'Summarise' }),
+    ).toBeVisible()
+  })
+
+  // 25
+  it('hides Summarise when the server has no AI set up, even if the project had it on', async () => {
+    await open({ server: notSetUp })
+
+    // Waits for the server's answer before looking.
+    await waitFor(() =>
+      expect(
+        within(chatPanel()).queryByRole('button', { name: 'Summarise' }),
+      ).not.toBeInTheDocument(),
+    )
+  })
+
+  // 25
+  it('shows them in any chat of the project, not only the general one', async () => {
+    await open({ chat: releasePlan })
+
+    expect(within(chatPanel()).getByText(/Release plan/)).toBeVisible()
+    expect(
+      within(chatPanel()).getByText(/AI is on for this project/),
+    ).toBeVisible()
+    expect(summariseButton()).toBeVisible()
+  })
+})
+
+describe('The Summarise dialog (criterion 26)', () => {
+  // 26
+  it('asks for the whole chat by default, and sends a request with nothing in it', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+
+    await user.click(summariseButton())
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Summarise this chat',
+    })
+    expect(
+      within(dialog).getByRole('radio', { name: 'Whole chat' }),
+    ).toBeChecked()
+    expect(
+      within(dialog).getByRole('radio', { name: 'Since' }),
+    ).not.toBeChecked()
+    expect(
+      within(dialog).getByRole('textbox', { name: 'Focus on' }),
+    ).toHaveValue('')
+    await expectNoAccessibilityProblems(dialog)
+    await user.click(within(dialog).getByRole('button', { name: 'Summarise' }))
+
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+    expect(api.requests[0]).toEqual({ chatId: general.id, body: {} })
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    api.end()
+  })
+
+  // 26
+  it('sends the date picked and the focus words typed', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+
+    await ask(user, { since: '2026-11-01', focus: 'invoice, deadline' })
+
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+    const { chatId, body } = api.requests[0]! as {
+      chatId: string
+      body: { since: string; focus: string }
+    }
+    expect(chatId).toBe(general.id)
+    expect(body.focus).toBe('invoice, deadline')
+    // The start of that day, whichever time zone is used: within a day and a
+    // half of midnight UTC.
+    const since = Date.parse(body.since)
+    expect(Number.isNaN(since)).toBe(false)
+    expect(since).toBeGreaterThanOrEqual(Date.parse('2026-10-31T10:00:00Z'))
+    expect(since).toBeLessThanOrEqual(Date.parse('2026-11-01T12:00:00Z'))
+    api.end()
+  })
+
+  // 26
+  it('sends only the focus words when the whole chat is asked for', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+
+    await ask(user, { focus: 'budget' })
+
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+    expect(api.requests[0]!.body).toEqual({ focus: 'budget' })
+    api.end()
+  })
+
+  // 26
+  it('can be closed without asking anything', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+    await user.click(summariseButton())
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Summarise this chat',
+    })
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(api.requests).toEqual([])
+  })
+})
+
+describe('The summary panel (criterion 27)', () => {
+  // 27
+  it('shows the text as it is written, with Stop until it is finished', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+    await ask(user)
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+
+    api.write('The team agreed ')
+    const panel = await summaryPanel()
+    expect(await within(panel).findByText(/The team agreed/)).toBeVisible()
+    expect(within(panel).getByRole('button', { name: 'Stop' })).toBeVisible()
+    expect(within(panel).queryByText(/ship on Friday/)).not.toBeInTheDocument()
+
+    api.write('to ship on Friday.')
+    expect(await within(panel).findByText(/ship on Friday\./)).toBeVisible()
+    api.end()
+
+    await waitFor(() =>
+      expect(
+        within(panel).queryByRole('button', { name: 'Stop' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(panel).toHaveTextContent(SUMMARY)
+    for (const name of ['Post to chat', 'Copy', 'Close']) {
+      expect(within(panel).getByRole('button', { name })).toBeEnabled()
+    }
+    await expectNoAccessibilityProblems(panel)
+  })
+
+  // 27
+  it('keeps what was written and stops the writing when Stop is pressed', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+    await ask(user)
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+    api.write('Half of the summary')
+    const panel = await summaryPanel()
+    await within(panel).findByText(/Half of the summary/)
+
+    await user.click(within(panel).getByRole('button', { name: 'Stop' }))
+
+    await waitFor(() =>
+      expect(
+        within(panel).queryByRole('button', { name: 'Stop' }),
+      ).not.toBeInTheDocument(),
+    )
+    api.write(' and then more that must not show')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(panel).toHaveTextContent('Half of the summary')
+    expect(panel).not.toHaveTextContent('must not show')
+  })
+})
+
+describe('Post to chat, Copy and Close (criterion 28)', () => {
+  // The summary has arrived and is shown.
+  async function summarised(options: Parameters<typeof open>[0] = {}) {
+    const api = wholeSummary(SUMMARY)
+    server.use(api.handler)
+    const app = await open(options)
+    await ask(app.user)
+    const panel = await summaryPanel()
+    await within(panel).findByText(SUMMARY)
+    return { ...app, panel }
+  }
+
+  // 28
+  it('posts the summary once, as the person’s own message tagged as an AI summary', async () => {
+    const { user, panel, api } = await summarised()
+
+    await user.click(
+      within(panel).getByRole('button', { name: 'Post to chat' }),
+    )
+
+    await waitFor(() =>
+      expect(
+        api.changes.filter((c) => c.request.startsWith('POST /api/chats/')),
+      ).toHaveLength(1),
+    )
+    const sent = api.changes.find((c) =>
+      c.request.startsWith('POST /api/chats/'),
+    )!
+    expect(sent.request).toBe(`POST /api/chats/${general.id}/messages`)
+    expect(sent.body).toMatchObject({ body: SUMMARY, aiSummary: true })
+    const posted = within(await messageList()).getByText(SUMMARY)
+    expect(within(messageWith(SUMMARY)).getByText('AI summary')).toBeVisible()
+    expect(posted).toBeVisible()
+    // Still one message, one request.
+    expect(
+      api.changes.filter((c) => c.request.startsWith('POST /api/chats/')),
+    ).toHaveLength(1)
+  })
+
+  // 28
+  it('copies the summary text', async () => {
+    const { user, panel } = await summarised()
+
+    await user.click(within(panel).getByRole('button', { name: 'Copy' }))
+
+    await waitFor(async () =>
+      expect(await navigator.clipboard.readText()).toBe(SUMMARY),
+    )
+  })
+
+  // 28
+  it('closes the panel, and posts nothing, when Close is pressed', async () => {
+    const { user, panel, api } = await summarised()
+
+    await user.click(within(panel).getByRole('button', { name: 'Close' }))
+
+    await waitFor(() => expect(panel).not.toBeInTheDocument())
+    expect(api.changes).toEqual([])
+    expect(within(chatPanel()).queryByText(SUMMARY)).not.toBeInTheDocument()
+  })
+})
+
+describe('When the summary cannot be made (criterion 29)', () => {
+  const errors: [string, number, string][] = [
+    ['AI is off', 403, 'AI is not switched on for this project'],
+    ['the server has no AI', 503, 'The server has no AI set up'],
+    [
+      'the hourly limit is reached',
+      429,
+      "You've reached the limit of 30 AI requests an hour. Try again later.",
+    ],
+    [
+      'the chat is too long',
+      413,
+      'This is too long to summarise. Pick a later start date.',
+    ],
+    [
+      'the AI service does not answer',
+      502,
+      "The AI service didn't answer. Try again in a moment.",
+    ],
+    ['the AI declines', 502, 'The AI declined to summarise this chat.'],
+  ]
+
+  // 29
+  it.each(errors)(
+    'shows the message in the panel when %s',
+    async (_name, status, text) => {
+      server.use(
+        http.post('/api/chats/:chatId/summary', () => apiError(status, text)),
+      )
+      const { user } = await open()
+
+      await ask(user)
+
+      const panel = await summaryPanel()
+      expect(await within(panel).findByRole('alert')).toHaveTextContent(text)
+      expect(
+        within(panel).queryByRole('button', { name: 'Post to chat' }),
+      ).not.toBeInTheDocument()
+      expect(
+        within(panel).queryByRole('button', { name: 'Stop' }),
+      ).not.toBeInTheDocument()
+      expect(within(panel).getByRole('button', { name: 'Close' })).toBeVisible()
+    },
+  )
+
+  // 29
+  it('lets the person ask again after an error, and the new answer replaces the error', async () => {
+    server.use(
+      http.post(
+        '/api/chats/:chatId/summary',
+        () =>
+          apiError(502, "The AI service didn't answer. Try again in a moment."),
+        { once: true },
+      ),
+      wholeSummary(SUMMARY).handler,
+    )
+    const { user } = await open()
+    await ask(user)
+    const panel = await summaryPanel()
+    await within(panel).findByRole('alert')
+
+    await user.click(within(panel).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(panel).not.toBeInTheDocument())
+    await ask(user)
+
+    const again = await summaryPanel()
+    expect(await within(again).findByText(SUMMARY)).toBeVisible()
+    expect(within(again).queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
+
+describe('The AI summary tag (criterion 30)', () => {
+  // 30
+  it('shows "AI summary" next to the author of a posted summary, and on no other message', async () => {
+    await open({
+      messages: [
+        message('Ordinary words'),
+        message('The posted summary', { isAiSummary: true }),
+      ],
+    })
+
+    const summary = messageWith('The posted summary')
+    expect(within(summary).getByText('AI summary')).toBeVisible()
+    expect(within(summary).getByText('Ana')).toBeVisible()
+    expect(
+      within(messageWith('Ordinary words')).queryByText('AI summary'),
+    ).not.toBeInTheDocument()
+  })
+
+  // 30
+  it('shows the tag when AI is off for the project now', async () => {
+    await open({
+      project: website,
+      messages: [message('An older summary', { isAiSummary: true })],
+    })
+
+    expect(
+      within(messageWith('An older summary')).getByText('AI summary'),
+    ).toBeVisible()
+  })
+})
+
+describe('AI switched off while the chat is open (criterion 31)', () => {
+  // 31
+  it('hides Summarise and the note when a signal says the project changed and AI is now off', async () => {
+    await open()
+    expect(summariseButton()).toBeVisible()
+    server.use(
+      http.get('/api/projects/by-code/WEB', () => HttpResponse.json(website)),
+      http.get(`/api/projects/${website.id}`, () => HttpResponse.json(website)),
+    )
+
+    await live.projectChanged()
+
+    await waitFor(() =>
+      expect(
+        within(chatPanel()).queryByRole('button', { name: 'Summarise' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(
+      within(chatPanel()).queryByText(/AI is on for this project/),
+    ).not.toBeInTheDocument()
+  })
+
+  // 31
+  it('shows Summarise when AI is switched on while the chat is open', async () => {
+    await open({ project: website })
+    expect(
+      within(chatPanel()).queryByRole('button', { name: 'Summarise' }),
+    ).not.toBeInTheDocument()
+    server.use(
+      http.get('/api/projects/by-code/WEB', () => HttpResponse.json(aiOn)),
+      http.get(`/api/projects/${website.id}`, () => HttpResponse.json(aiOn)),
+    )
+
+    await live.projectChanged()
+
+    expect(
+      await within(chatPanel()).findByRole('button', { name: 'Summarise' }),
+    ).toBeVisible()
+    expect(
+      within(chatPanel()).getByText(/AI is on for this project/),
+    ).toBeVisible()
+  })
+})

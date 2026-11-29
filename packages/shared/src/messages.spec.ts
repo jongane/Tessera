@@ -143,6 +143,8 @@ describe('Message', () => {
       deletedAt: null,
       author: { id: 'u1', displayName: 'Ana' },
       deletedBy: null,
+      // AI PR A: true for a message posted from an AI summary.
+      isAiSummary: false,
       // PR B: every message carries its files, in upload order.
       files: [
         {

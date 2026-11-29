@@ -6,14 +6,35 @@ import { AppModule } from '../../src/app.module.js';
 import { configureApp } from '../../src/configure-app.js';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
 
-// The whole API, set up as main.ts does, for end-to-end tests.
-export async function startTestApp(): Promise<{
+// What a test can put in place of the AI settings and the AI provider the
+// API reads from its environment (AI PR A). The tokens are in
+// src/ai/ai-provider.ts (AI_PROVIDER) and src/ai/ai-settings.ts
+// (AI_SETTINGS); CI never calls a real AI, so a test gives the API a
+// FakeAiProvider (see fake-ai-provider.ts) and the settings it should read.
+export interface TestAi {
+  provider: unknown;
+  settings: unknown;
+}
+
+// The whole API, set up as main.ts does, for end-to-end tests. With `ai`, the
+// API uses that provider and those settings instead of reading AI_*.
+export async function startTestApp(options: { ai?: TestAi } = {}): Promise<{
   app: INestApplication<App>;
   prisma: PrismaService;
 }> {
-  const moduleRef = await Test.createTestingModule({
-    imports: [AppModule],
-  }).compile();
+  let builder = Test.createTestingModule({ imports: [AppModule] });
+  if (options.ai) {
+    // Loaded only when a test asks, so the tests that use no AI do not depend
+    // on these files.
+    const { AI_PROVIDER } = await import('../../src/ai/ai-provider.js');
+    const { AI_SETTINGS } = await import('../../src/ai/ai-settings.js');
+    builder = builder
+      .overrideProvider(AI_PROVIDER)
+      .useValue(options.ai.provider)
+      .overrideProvider(AI_SETTINGS)
+      .useValue(options.ai.settings);
+  }
+  const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<INestApplication<App>>();
   configureApp(app);
   await app.init();

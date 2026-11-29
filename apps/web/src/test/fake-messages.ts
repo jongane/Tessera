@@ -37,6 +37,8 @@ export function message(
     createdAt: '2026-11-09T22:00:00.000Z',
     editedAt: null,
     deletedAt: null,
+    // AI PR A: true for a message posted from an AI summary.
+    isAiSummary: false,
     files: [],
     ...rest,
     author: author === undefined ? who(ana) : author && who(author),
@@ -134,6 +136,7 @@ export function fakeMessages(
         body: string
         id?: string
         fileIds?: string[]
+        aiSummary?: boolean
       }
       changes.push({
         request: `POST /api/chats/${String(params.chatId)}/messages`,
@@ -146,6 +149,7 @@ export function fakeMessages(
       const created = message(body.body.trim(), {
         createdAt: new Date().toISOString(),
         author: me,
+        isAiSummary: body.aiSummary === true,
       })
       if (body.id) created.id = body.id
       created.chatId = String(params.chatId)
