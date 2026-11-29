@@ -27,6 +27,8 @@ export interface OutgoingMessage {
   // The files sent with it (pending files of this chat). Undefined for a
   // message sent with no file box in play.
   files?: FileInfo[]
+  // True for an AI summary posted to the chat (it shows an "AI summary" tag).
+  aiSummary?: boolean
 }
 
 // A file in a chat's message box: being uploaded, uploaded (a pending file on
@@ -109,13 +111,19 @@ export class MessageOutbox {
     return this.entries.get(chatId) ?? NONE
   }
 
-  add(chatId: string, body: string, files?: FileInfo[]): OutgoingMessage {
+  add(
+    chatId: string,
+    body: string,
+    files?: FileInfo[],
+    aiSummary?: boolean,
+  ): OutgoingMessage {
     files?.forEach((file) => this.sentFileIds.add(file.id))
     const entry: OutgoingMessage = {
       id: newId(),
       chatId,
       body,
       files,
+      ...(aiSummary && { aiSummary }),
       createdAt: new Date().toISOString(),
       status: 'sending',
     }

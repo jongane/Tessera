@@ -1,11 +1,14 @@
-import type { Chat } from '@tessera/shared'
-import { lazy, type ReactNode, Suspense } from 'react'
+import type { Chat, Project } from '@tessera/shared'
+import { lazy, type ReactNode, Suspense, useState } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { useChatSummary, useServerAi } from '../api/ai'
+import { Button } from '../ui/Button'
 import { DropOutline } from '../ui/DropOutline'
 import { useFileDrop } from '../ui/use-file-drop'
 import { Loading } from '../ui/Loading'
 import type { MessageOutbox } from './message-outbox'
 import type { Dock } from './panel-layout'
+import { SummariseDialog, SummaryPanel } from './AiSummary'
 import { useAttach } from './use-attach'
 
 // The message list and box bring the rich-text editor with them, so they load
@@ -23,7 +26,7 @@ const DOCKS: { value: Dock; label: string }[] = [
 // window (docs/web-app.md, section 3).
 export function ChatPanel({
   chat,
-  projectId,
+  project,
   outbox,
   cardPart,
   dock,
@@ -33,7 +36,7 @@ export function ChatPanel({
   onJumped,
 }: {
   chat: Chat
-  projectId: string
+  project: Project
   // Unsent text and messages on their way, kept while the board is open.
   outbox: MessageOutbox
   cardPart: ReactNode
@@ -48,6 +51,10 @@ export function ChatPanel({
   // Files dropped anywhere on the panel go into the message box.
   const attach = useAttach(outbox, chat.id)
   const drop = useFileDrop((files) => attach(files))
+  const serverAi = useServerAi()
+  const aiIsOn = project.aiEnabled && serverAi.data?.available !== false
+  const ai = useChatSummary(chat.id)
+  const [asking, setAsking] = useState(false)
   return (
     <aside
       aria-label={`Chat: ${chat.title}`}
@@ -67,14 +74,47 @@ export function ChatPanel({
           <span aria-hidden="true">✕</span>
         </button>
       </div>
+      {aiIsOn && (
+        <div className="flex items-center gap-2 border-b border-line px-3 py-1.5">
+          <p className="min-w-0 flex-1 text-sm text-muted">
+            AI is on for this project
+          </p>
+          <Button variant="secondary" onClick={() => setAsking(true)}>
+            Summarise
+          </Button>
+        </div>
+      )}
+      {asking && (
+        <SummariseDialog
+          timeZone={project.timeZone}
+          onOpenChange={(open) => !open && setAsking(false)}
+          onAsk={(request) => {
+            setAsking(false)
+            void ai.start(request)
+          }}
+        />
+      )}
       <div className="flex max-h-48 shrink-0 flex-col gap-3 overflow-y-auto p-3 empty:hidden">
         {cardPart}
       </div>
       <Suspense fallback={<Loading />}>
         <ChatMessages
           chat={chat}
-          projectId={projectId}
+          projectId={project.id}
           outbox={outbox}
+          aboveBox={(post) =>
+            ai.summary && (
+              <SummaryPanel
+                summary={ai.summary}
+                onStop={ai.stop}
+                onPost={() => {
+                  post(ai.summary!.text)
+                  ai.close()
+                }}
+                onClose={ai.close}
+              />
+            )
+          }
           jumpTo={jumpTo ?? undefined}
           onJumped={onJumped}
         />

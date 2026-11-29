@@ -25,6 +25,8 @@ export function followsOnFrom(
 ): boolean {
   return (
     previous !== undefined &&
+    // An AI summary keeps its own header, with the tag.
+    !message.isAiSummary &&
     message.author !== null &&
     previous.author?.id === message.author.id &&
     Date.parse(message.createdAt) - Date.parse(previous.createdAt) <= GROUP_MS
