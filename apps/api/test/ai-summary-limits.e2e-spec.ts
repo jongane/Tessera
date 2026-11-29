@@ -8,6 +8,7 @@ import {
   seedMessage,
   seedRequests,
   startAiApp,
+  streamSummary,
   summarise,
   SUMMARY_OK,
 } from './support/ai.js';
@@ -18,12 +19,10 @@ import { resetDatabase } from './support/reset-database.js';
 // and 19, and the error messages of criterion 3 as the API answers them).
 const TOO_LONG = 'This is too long to summarise. Pick a later start date.';
 const LIMIT =
-  "You've reached the limit of 30 AI requests an hour. Try again later.";
-const UNAVAILABLE = "The AI service didn't answer. Try again in a moment.";
+  'You’ve reached the limit of 30 AI requests an hour. Try again later.';
+const UNAVAILABLE = 'The AI service didn’t answer. Try again in a moment.';
 const DECLINED = 'The AI declined to summarise this chat.';
-
-// The apostrophe in the plan's texts may be straight or typographic.
-const plain = (text: string) => text.replaceAll('’', "'");
+const NO_MESSAGES = 'There are no messages to summarise in this range.';
 
 describe('Summary limits and the audit log (e2e)', () => {
   let app: INestApplication<App>;
@@ -32,7 +31,10 @@ describe('Summary limits and the audit log (e2e)', () => {
 
   // A small input limit, so a short chat is "too long".
   beforeAll(async () => {
-    ({ app, prisma, provider } = await startAiApp({ maxInputChars: 6000 }));
+    ({ app, prisma, provider } = await startAiApp(
+      { maxInputChars: 6000 },
+      { listen: true },
+    ));
   });
 
   beforeEach(async () => {
@@ -158,7 +160,7 @@ describe('Summary limits and the audit log (e2e)', () => {
       expect(SUMMARY_OK).toContain(thirtieth.status);
       const thirtyFirst = await summarise(cara.agent, general.id).expect(429);
 
-      expect(plain(thirtyFirst.body.message)).toBe(LIMIT);
+      expect(thirtyFirst.body.message).toBe(LIMIT);
       expect(provider.calls).toHaveLength(1);
     });
 
@@ -321,7 +323,7 @@ describe('Summary limits and the audit log (e2e)', () => {
 
       const response = await summarise(cara.agent, general.id).expect(502);
 
-      expect(plain(response.body.message)).toBe(UNAVAILABLE);
+      expect(response.body.message).toBe(UNAVAILABLE);
       const rows = await aiRequests(prisma);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ outcome: 'failed', output_chars: 0 });
@@ -332,13 +334,34 @@ describe('Summary limits and the audit log (e2e)', () => {
       const { cara, general } = await shortChat();
       provider.mode = 'declined';
 
-      const response = await summarise(cara.agent, general.id);
+      const response = await summarise(cara.agent, general.id).expect(422);
 
-      expect(response.status).toBeGreaterThanOrEqual(400);
       expect(response.body.message).toBe(DECLINED);
       const rows = await aiRequests(prisma);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ outcome: 'declined', output_chars: 0 });
+    });
+
+    // 19, decision 19
+    it('writes a failed row with the text so far when the AI service drops out while writing', async () => {
+      const { cara, general } = await shortChat();
+      provider.mode = 'fails-midway';
+      const release = provider.hold();
+      const stream = await streamSummary(app, cara.agent, general.id);
+      expect(await stream.next()).toBe('The team agreed ');
+
+      release();
+      await stream.next().catch(() => null);
+
+      await vi.waitFor(async () => {
+        expect(await aiRequests(prisma)).toHaveLength(1);
+      });
+      expect(await aiRequests(prisma)).toEqual([
+        expect.objectContaining({
+          outcome: 'failed',
+          output_chars: 'The team agreed '.length,
+        }),
+      ]);
     });
 
     // 19
@@ -392,6 +415,48 @@ describe('Summary limits and the audit log (e2e)', () => {
       expect(log).not.toContain('roadmap-focus-words');
       expect(log).not.toContain('The team agreed');
       expect(log).not.toContain('Friday');
+    });
+
+    // Decision 20: a range with no messages
+    it('gives 400 "There are no messages to summarise in this range." for a range with no messages, asks the AI nothing and writes no row', async () => {
+      const { cara, general } = await shortChat();
+
+      const response = await summarise(cara.agent, general.id, {
+        since: '2026-11-02T00:00:00.000Z',
+      }).expect(400);
+
+      expect(response.body.message).toBe(NO_MESSAGES);
+      expect(provider.calls).toHaveLength(0);
+      expect(await aiRequests(prisma)).toEqual([]);
+    });
+
+    // Decision 20
+    it('gives the same 400 for a chat with no messages at all', async () => {
+      const { cara, general } = await aiScenario(app);
+
+      const response = await summarise(cara.agent, general.id).expect(400);
+
+      expect(response.body.message).toBe(NO_MESSAGES);
+      expect(provider.calls).toHaveLength(0);
+      expect(await aiRequests(prisma)).toEqual([]);
+    });
+
+    // Decision 20
+    it('does not count a range with no messages toward the hourly limit', async () => {
+      const { cara, general, project } = await shortChat();
+      await seedRequests(prisma, {
+        projectId: project.id,
+        chatId: general.id,
+        userId: cara.user.id,
+        count: 29,
+      });
+
+      await summarise(cara.agent, general.id, {
+        since: '2026-11-02T00:00:00.000Z',
+      }).expect(400);
+      const response = await summarise(cara.agent, general.id);
+
+      expect(SUMMARY_OK).toContain(response.status);
     });
 
     // 19

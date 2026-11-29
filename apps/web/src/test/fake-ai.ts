@@ -56,6 +56,16 @@ export function streamedSummary() {
         // The app stopped reading (Stop), so the piece goes nowhere.
       }
     },
+    // The connection breaks while the text is being written (the API cuts
+    // it when the AI service drops out): the reader gets an error, not a
+    // normal end.
+    breakOff() {
+      try {
+        controller?.error(new TypeError('network error'))
+      } catch {
+        // Already stopped.
+      }
+    },
     // The AI has finished.
     end() {
       try {

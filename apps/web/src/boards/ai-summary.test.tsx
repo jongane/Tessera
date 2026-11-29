@@ -198,12 +198,68 @@ describe('The Summarise dialog (criterion 26)', () => {
     }
     expect(chatId).toBe(general.id)
     expect(body.focus).toBe('invoice, deadline')
-    // The start of that day, whichever time zone is used: within a day and a
-    // half of midnight UTC.
-    const since = Date.parse(body.since)
-    expect(Number.isNaN(since)).toBe(false)
-    expect(since).toBeGreaterThanOrEqual(Date.parse('2026-10-31T10:00:00Z'))
-    expect(since).toBeLessThanOrEqual(Date.parse('2026-11-01T12:00:00Z'))
+    // The start of that day in the project's time zone (UTC here).
+    expect(Date.parse(body.since)).toBe(Date.parse('2026-11-01T00:00:00Z'))
+    api.end()
+  })
+
+  // 26, decision 17
+  it('sends the start of the picked day in the project’s time zone, not the browser’s', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open({
+      project: { ...aiOn, timeZone: 'Asia/Tokyo' },
+    })
+
+    await ask(user, { since: '2026-11-09' })
+
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+    const { since } = api.requests[0]!.body as { since: string }
+    // Midnight on 9 November in Tokyo (UTC+9) is 15:00 on 8 November in UTC.
+    expect(Date.parse(since)).toBe(Date.parse('2026-11-08T15:00:00Z'))
+    api.end()
+  })
+
+  // 26, decision 17
+  it('sends the start of the picked day in a time zone behind UTC too', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open({
+      project: { ...aiOn, timeZone: 'America/New_York' },
+    })
+
+    await ask(user, { since: '2026-11-09' })
+
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+    const { since } = api.requests[0]!.body as { since: string }
+    // New York is UTC-5 on that date.
+    expect(Date.parse(since)).toBe(Date.parse('2026-11-09T05:00:00Z'))
+    api.end()
+  })
+
+  // 26, decision 20
+  it('sends the focus words trimmed', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+
+    await ask(user, { focus: '  budget talk  ' })
+
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+    expect(api.requests[0]!.body).toEqual({ focus: 'budget talk' })
+    api.end()
+  })
+
+  // 26, decision 20
+  it('sends no focus at all when the Focus on box is only blanks', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+
+    await ask(user, { focus: '   ' })
+
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+    expect(api.requests[0]!.body).toEqual({})
     api.end()
   })
 
@@ -290,6 +346,53 @@ describe('The summary panel (criterion 27)', () => {
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(panel).toHaveTextContent('Half of the summary')
     expect(panel).not.toHaveTextContent('must not show')
+    // Stopping on purpose is not a failure.
+    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  // 27, decision 19
+  it('keeps the text so far and says "The summary stopped early. Try again." when the writing breaks off', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+    await ask(user)
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+    api.write('Half of the summary')
+    const panel = await summaryPanel()
+    await within(panel).findByText(/Half of the summary/)
+
+    api.breakOff()
+
+    expect(await within(panel).findByRole('alert')).toHaveTextContent(
+      'The summary stopped early. Try again.',
+    )
+    expect(panel).toHaveTextContent('Half of the summary')
+    expect(
+      within(panel).queryByRole('button', { name: 'Stop' }),
+    ).not.toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Close' })).toBeVisible()
+    await expectNoAccessibilityProblems(panel)
+  })
+
+  // 27
+  it('shows no error when the writing ends normally', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+    await ask(user)
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+    api.write(SUMMARY)
+    const panel = await summaryPanel()
+    await within(panel).findByText(SUMMARY)
+
+    api.end()
+
+    await waitFor(() =>
+      expect(
+        within(panel).queryByRole('button', { name: 'Stop' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument()
   })
 })
 
@@ -332,6 +435,19 @@ describe('Post to chat, Copy and Close (criterion 28)', () => {
     ).toHaveLength(1)
   })
 
+  // 28, decision 20
+  it('closes the summary panel once it is posted', async () => {
+    const { user, panel } = await summarised()
+
+    await user.click(
+      within(panel).getByRole('button', { name: 'Post to chat' }),
+    )
+
+    await waitFor(() => expect(panel).not.toBeInTheDocument())
+    // The posted message stays in the chat, with its tag.
+    expect(within(messageWith(SUMMARY)).getByText('AI summary')).toBeVisible()
+  })
+
   // 28
   it('copies the summary text', async () => {
     const { user, panel } = await summarised()
@@ -362,7 +478,7 @@ describe('When the summary cannot be made (criterion 29)', () => {
     [
       'the hourly limit is reached',
       429,
-      "You've reached the limit of 30 AI requests an hour. Try again later.",
+      'You’ve reached the limit of 30 AI requests an hour. Try again later.',
     ],
     [
       'the chat is too long',
@@ -372,9 +488,14 @@ describe('When the summary cannot be made (criterion 29)', () => {
     [
       'the AI service does not answer',
       502,
-      "The AI service didn't answer. Try again in a moment.",
+      'The AI service didn’t answer. Try again in a moment.',
     ],
-    ['the AI declines', 502, 'The AI declined to summarise this chat.'],
+    ['the AI declines', 422, 'The AI declined to summarise this chat.'],
+    [
+      'the range has no messages',
+      400,
+      'There are no messages to summarise in this range.',
+    ],
   ]
 
   // 29
@@ -406,7 +527,7 @@ describe('When the summary cannot be made (criterion 29)', () => {
       http.post(
         '/api/chats/:chatId/summary',
         () =>
-          apiError(502, "The AI service didn't answer. Try again in a moment."),
+          apiError(502, 'The AI service didn’t answer. Try again in a moment.'),
         { once: true },
       ),
       wholeSummary(SUMMARY).handler,

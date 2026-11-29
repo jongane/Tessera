@@ -75,7 +75,7 @@ export async function switchAiOn(agent: Agent, projectId: string) {
 
 export interface RequestRow {
   project_id: string;
-  chat_id: string;
+  chat_id: string | null;
   user_id: string | null;
   kind: string;
   provider: string;

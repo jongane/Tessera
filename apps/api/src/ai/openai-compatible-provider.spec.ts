@@ -19,9 +19,9 @@ import { OpenAiCompatibleProvider } from './openai-compatible-provider.js';
 //   The instructions go as the "system" message, the transcript as the
 //   "user" message; a key, when there is one, goes as "Authorization: Bearer".
 //   An answer that fails, or a server that cannot be reached, throws
-//   AiUnavailableError ("The AI service didn't answer. Try again in a moment.").
+//   AiUnavailableError ("The AI service didn’t answer. Try again in a moment.").
 // The apostrophe may be straight or typographic.
-const UNAVAILABLE = /The AI service didn.t answer\. Try again in a moment\./;
+const UNAVAILABLE = /The AI service didn’t answer\. Try again in a moment\./;
 
 let server: FakeServer | undefined;
 afterEach(async () => {

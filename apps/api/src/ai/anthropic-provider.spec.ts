@@ -21,10 +21,10 @@ import { AnthropicProvider } from './anthropic-provider.js';
 //     API's address; left out in production)
 //   .summarise({ instructions, transcript }): AsyncIterable<string>
 //   AiDeclinedError    message "The AI declined to summarise this chat."
-//   AiUnavailableError message "The AI service didn't answer. Try again in a moment."
+//   AiUnavailableError message "The AI service didn’t answer. Try again in a moment."
 const DECLINED = /The AI declined to summarise this chat\./;
 // The apostrophe may be straight or typographic.
-const UNAVAILABLE = /The AI service didn.t answer\. Try again in a moment\./;
+const UNAVAILABLE = /The AI service didn’t answer\. Try again in a moment\./;
 
 let server: FakeServer | undefined;
 afterEach(async () => {
@@ -274,7 +274,7 @@ describe('AnthropicProvider', () => {
   }, 30_000);
 
   // 3
-  it('maps an outage (the service answers 500) to "The AI service didn\'t answer. Try again in a moment."', async () => {
+  it('maps an outage (the service answers 500) to "The AI service didn’t answer. Try again in a moment."', async () => {
     const claude = await provider((_request, response) => {
       response.writeHead(500, { 'content-type': 'application/json' });
       response.end(

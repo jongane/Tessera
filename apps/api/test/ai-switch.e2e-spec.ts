@@ -239,6 +239,49 @@ describe('The AI switch (e2e)', () => {
       );
     });
 
+    // 8, decision 16
+    it('sends a project signal for every board of the project, and none to another project’s boards', async () => {
+      const { ana, project, board, anaLive, caraLive } = await liveSetUp();
+      const second = (
+        await ana.agent
+          .post(`/api/projects/${project.id}/boards`)
+          .send({ name: 'Sprint 2' })
+      ).body as { id: string };
+      expect(await join(caraLive, second.id)).toBe(true);
+      const other = (
+        await ana.agent
+          .post('/api/projects')
+          .send({ name: 'Other', code: 'OTH' })
+      ).body as { id: string };
+      const otherBoard = (
+        await ana.agent
+          .post(`/api/projects/${other.id}/boards`)
+          .send({ name: 'Elsewhere' })
+      ).body as { id: string };
+      const elsewhere = await connect(app, cookieOf(ana.agent));
+      expect(await join(elsewhere, otherBoard.id)).toBe(true);
+
+      await ana.agent
+        .put(`/api/projects/${project.id}/ai`)
+        .set(LIVE_HEADER, anaLive.id)
+        .send({ enabled: true });
+
+      await until(
+        () => caraLive.signals.filter((s) => s.type === 'project').length >= 2,
+        'a project signal for each of the two boards',
+      );
+      await quiet();
+      const signals = caraLive.signals.filter((s) => s.type === 'project');
+      expect(signals).toHaveLength(2);
+      expect(signals).toEqual(
+        expect.arrayContaining([
+          { type: 'project', boardId: board.id, by: anaLive.id },
+          { type: 'project', boardId: second.id, by: anaLive.id },
+        ]),
+      );
+      expect(elsewhere.signals).toEqual([]);
+    });
+
     // 8
     it('sends no signal when the switch is refused', async () => {
       const { cara, project, anaLive, caraLive } = await liveSetUp();

@@ -68,7 +68,7 @@ async function aiSection() {
 const SWITCH = { name: 'Use AI in this project' }
 const SENT_TO_CLAUDE =
   'Chats and cards in this project will be sent to Claude (Anthropic).'
-const NOT_SET_UP = /Your server admin hasn.t set up AI yet\./
+const NOT_SET_UP = /Your server admin hasn’t set up AI yet\./
 
 beforeEach(() => localStorage.clear())
 

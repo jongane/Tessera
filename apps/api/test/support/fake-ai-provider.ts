@@ -14,7 +14,7 @@ import {
 // A provider that declines throws AiDeclinedError, one that cannot be reached
 // throws AiUnavailableError (both exported from the same file; their messages
 // are the two texts in docs "The AI declined to summarise this chat." and
-// "The AI service didn't answer. Try again in a moment.").
+// "The AI service didn’t answer. Try again in a moment.").
 
 export interface AiCall {
   instructions: string;
@@ -27,8 +27,10 @@ export class FakeAiProvider implements AiProvider {
   // What it streams, one piece at a time.
   chunks: string[] = ['The team agreed ', 'to ship on Friday.'];
   // 'ok' streams the chunks; 'declined' and 'unavailable' throw before any
-  // text is written.
-  mode: 'ok' | 'declined' | 'unavailable' = 'ok';
+  // text is written. 'fails-midway' streams the first chunk, then (after the
+  // gate, if there is one) throws AiUnavailableError, as when the AI service
+  // drops out while the summary is being written.
+  mode: 'ok' | 'declined' | 'unavailable' | 'fails-midway' = 'ok';
   // While set, the stream waits for it after the first chunk, so a test can
   // look at what the person has received so far.
   gate: Promise<void> | null = null;
@@ -67,6 +69,7 @@ export class FakeAiProvider implements AiProvider {
     for (const chunk of this.chunks) {
       yield chunk;
       if (first && gate) await gate;
+      if (first && this.mode === 'fails-midway') throw new AiUnavailableError();
       first = false;
     }
   }

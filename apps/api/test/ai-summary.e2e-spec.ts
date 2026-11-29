@@ -177,6 +177,32 @@ describe('Chat summaries (e2e)', () => {
     });
   });
 
+  describe('when the text stops while it is being written (decision 19)', () => {
+    // The answer has begun (200), so the API cannot change the status. It
+    // cuts the connection, so the reader sees an error and not a normal end;
+    // the web app then shows "The summary stopped early. Try again."
+    it('keeps the text sent so far and then breaks the connection instead of ending normally', async () => {
+      const { cara, general } = await aiScenario(app);
+      provider.mode = 'fails-midway';
+      const release = provider.hold();
+
+      const stream = await streamSummary(app, cara.agent, general.id);
+      const first = await stream.next();
+      release();
+
+      expect(SUMMARY_OK).toContain(stream.status);
+      expect(first).toBe('The team agreed ');
+      await expect(
+        (async () => {
+          // A normal end gives null; an aborted one throws.
+          while ((await stream.next()) !== null) {
+            // keep reading
+          }
+        })(),
+      ).rejects.toThrow();
+    });
+  });
+
   describe('when the server has no AI (criterion 12)', () => {
     // 12
     it('gives 503 even for a project where AI is on, and asks nothing', async () => {
@@ -225,6 +251,34 @@ describe('Chat summaries (e2e)', () => {
 
       expect(provider.calls[0]!.instructions).not.toContain('invoice');
       expect(provider.calls[1]!.instructions).toContain('invoice');
+    });
+
+    // Decision 20
+    it('trims the focus words before they reach the instructions', async () => {
+      const { cara, general } = await aiScenario(app);
+
+      await summarise(cara.agent, general.id, { focus: '   zebra   ' });
+
+      const { instructions } = provider.calls[0]!;
+      expect(instructions).toContain('zebra');
+      expect(instructions).not.toMatch(/ {3}zebra/);
+      expect(instructions).not.toMatch(/zebra {3}/);
+    });
+
+    // Decision 20
+    it('treats blank focus words as no focus at all', async () => {
+      const { cara, general } = await aiScenario(app);
+
+      await summarise(cara.agent, general.id, {});
+      const blank = await summarise(cara.agent, general.id, {
+        focus: '  \t ',
+      });
+
+      expect(SUMMARY_OK).toContain(blank.status);
+      expect(provider.calls).toHaveLength(2);
+      expect(provider.calls[1]!.instructions).toBe(
+        provider.calls[0]!.instructions,
+      );
     });
 
     // 16
@@ -295,6 +349,38 @@ describe('Chat summaries (e2e)', () => {
         .get(`/api/messages/${response.body.id}`)
         .expect(200);
       expect(single.body.isAiSummary).toBe(true);
+    });
+
+    // Decision 20
+    it('lets a summary be posted when AI was never switched on for the project', async () => {
+      const scenario = await boardScenario(app);
+      const chats = (
+        await scenario.ana.agent.get(`/api/boards/${scenario.board.id}/chats`)
+      ).body as { id: string; kind: string }[];
+      const general = chats.find((c) => c.kind === 'GENERAL')!;
+
+      const response = await scenario.cara.agent
+        .post(`/api/chats/${general.id}/messages`)
+        .send({ body: 'A summary made earlier', aiSummary: true })
+        .expect(201);
+
+      expect(response.body.isAiSummary).toBe(true);
+    });
+
+    // Decision 20
+    it('lets a summary be posted after AI has been switched off', async () => {
+      const { ana, cara, general, project } = await aiScenario(app);
+      const summary = await summarise(cara.agent, general.id);
+      await ana.agent
+        .put(`/api/projects/${project.id}/ai`)
+        .send({ enabled: false });
+
+      const response = await cara.agent
+        .post(`/api/chats/${general.id}/messages`)
+        .send({ body: summary.text, aiSummary: true })
+        .expect(201);
+
+      expect(response.body.isAiSummary).toBe(true);
     });
 
     // 21

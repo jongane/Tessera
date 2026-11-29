@@ -61,6 +61,24 @@ describe('chatSummaryRequestSchema', () => {
     expect(result.error?.issues[0]?.message).toBe('Use at most 200 characters');
   });
 
+  // Decision 20
+  it('trims the focus words', () => {
+    const result = chatSummaryRequestSchema.safeParse({
+      focus: '  invoice, deadline \t',
+    });
+    expect(result.success).toBe(true);
+    expect(result.data?.focus).toBe('invoice, deadline');
+  });
+
+  // Decision 20
+  it('accepts blank focus words and means no focus by them', () => {
+    for (const focus of ['', '   ', ' \t ']) {
+      const result = chatSummaryRequestSchema.safeParse({ focus });
+      expect(result.success).toBe(true);
+      expect(result.data?.focus || undefined).toBeUndefined();
+    }
+  });
+
   // 16
   it('refuses a NUL character in the focus words with the shared NUL message', () => {
     const result = chatSummaryRequestSchema.safeParse({

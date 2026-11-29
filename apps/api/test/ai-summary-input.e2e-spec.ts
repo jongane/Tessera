@@ -131,6 +131,40 @@ describe('What the AI is given for a summary (e2e)', () => {
       expect(text).not.toContain('old planning note');
     });
 
+    // 13, decision 17
+    it('takes `since` as the exact moment to start from: the web app has already worked out the start of the day in the project’s time zone', async () => {
+      const { ana, cara, general, project } = await aiScenario(app);
+      await prisma.$executeRaw`
+        UPDATE projects SET time_zone = 'Asia/Tokyo'
+        WHERE id = ${project.id}::uuid`;
+      const since = '2026-11-08T15:00:00.000Z';
+      await seedMessage(prisma, {
+        chatId: general.id,
+        authorId: ana.user.id,
+        body: 'one millisecond too early',
+        at: '2026-11-08T14:59:59.999Z',
+      });
+      await seedMessage(prisma, {
+        chatId: general.id,
+        authorId: ana.user.id,
+        body: 'exactly at the start',
+        at: since,
+      });
+      await seedMessage(prisma, {
+        chatId: general.id,
+        authorId: cara.user.id,
+        body: 'after the start',
+        at: '2026-11-09T01:00:00.000Z',
+      });
+
+      await summarise(cara.agent, general.id, { since });
+
+      const text = transcript();
+      expect(text).toContain('exactly at the start');
+      expect(text).toContain('after the start');
+      expect(text).not.toContain('one millisecond too early');
+    });
+
     // 13
     it('never sends a deleted message, in a whole chat or in a range', async () => {
       const { cara, general } = await seedChat();

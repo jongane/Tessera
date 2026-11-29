@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { aiSettings, startAiApp } from './support/ai.js';
 import { resetDatabase } from './support/reset-database.js';
@@ -66,6 +67,20 @@ describe('AI on the server (e2e)', () => {
     const response = await agent.get('/api/server/ai').expect(200);
 
     expect(response.body).toEqual({ available: false, provider: null });
+  });
+
+  // Decision 20
+  it('is for signed-in people only: 401 when signed out, and nothing about the setup', async () => {
+    process.env['AI_PROVIDER'] = 'anthropic';
+    process.env['AI_API_KEY'] = 'sk-ant-never-shown';
+    await startAndSignUp();
+
+    const response = await request(app!.getHttpServer())
+      .get('/api/server/ai')
+      .expect(401);
+
+    expect(response.text).not.toContain('Claude');
+    expect(response.text).not.toContain('sk-ant-never-shown');
   });
 
   // 1

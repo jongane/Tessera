@@ -59,7 +59,7 @@ describe('AI tables (database)', () => {
 
   interface RequestRow {
     projectId: string;
-    chatId: string;
+    chatId: string | null;
     userId: string | null;
     kind: string;
     outcome: string;
@@ -73,7 +73,11 @@ describe('AI tables (database)', () => {
   // they work whether the database holds them as text with a check or as an
   // enum; only fixed values from these tests are ever passed in.
   function insertRequest(
-    base: { projectId: string; chatId: string; userId: string | null },
+    base: {
+      projectId: string;
+      chatId: string | null;
+      userId: string | null;
+    },
     fields: Partial<RequestRow> = {},
   ) {
     const row: RequestRow = {
@@ -154,6 +158,38 @@ describe('AI tables (database)', () => {
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ enabled: true, enabled_by_id: ana.id });
       expect(rows[0]!.enabled_at).toBeInstanceOf(Date);
+    });
+
+    // Decision 20
+    it('keeps the switch, with no person, when the account that switched AI on is deleted', async () => {
+      const { project } = await setUp();
+      const cara = await createUser(prisma, 'cara');
+      await insertConfig({
+        projectId: project.id,
+        enabled: true,
+        enabledById: cara.id,
+      });
+
+      await prisma.$executeRaw`DELETE FROM users WHERE id = ${cara.id}::uuid`;
+
+      const rows = await prisma.$queryRaw<
+        { enabled: boolean; enabled_by_id: string | null; enabled_at: Date }[]
+      >`SELECT enabled, enabled_by_id, enabled_at FROM project_ai_configs`;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ enabled: true, enabled_by_id: null });
+      expect(rows[0]!.enabled_at).toBeInstanceOf(Date);
+    });
+
+    // Decision 20
+    it('deletes the project’s switch with the project', async () => {
+      const { project } = await setUp();
+      await insertConfig({ projectId: project.id });
+
+      await prisma.$executeRaw`DELETE FROM projects WHERE id = ${project.id}::uuid`;
+
+      expect(await prisma.$queryRaw`SELECT 1 FROM project_ai_configs`).toEqual(
+        [],
+      );
     });
 
     // 5
@@ -276,6 +312,56 @@ describe('AI tables (database)', () => {
       const rows = await prisma.$queryRaw<{ user_id: string | null }[]>`
         SELECT user_id FROM ai_requests ORDER BY user_id NULLS FIRST`;
       expect(rows).toEqual([{ user_id: null }, { user_id: ana.id }]);
+    });
+
+    // Decision 20
+    it('keeps the request, with no chat, when the chat is deleted', async () => {
+      const { ana, project, board, chat } = await setUp();
+      const other = await prisma.chat.create({
+        data: { boardId: board.id, kind: 'TOPIC', title: 'Other' },
+      });
+      await insertRequest({
+        projectId: project.id,
+        chatId: chat.id,
+        userId: ana.id,
+      });
+      await insertRequest({
+        projectId: project.id,
+        chatId: other.id,
+        userId: ana.id,
+      });
+
+      await prisma.$executeRaw`DELETE FROM chats WHERE id = ${chat.id}::uuid`;
+
+      const rows = await prisma.$queryRaw<{ chat_id: string | null }[]>`
+        SELECT chat_id FROM ai_requests ORDER BY chat_id NULLS FIRST`;
+      expect(rows).toEqual([{ chat_id: null }, { chat_id: other.id }]);
+    });
+
+    // Decision 20
+    it('deletes the project’s requests with the project, and no one else’s', async () => {
+      const { ana, project, chat } = await setUp();
+      const other = await createProject(prisma, ana.id, 'Other', 'OTH');
+      const { board: otherBoard } = await createBareBoard(prisma, other.id);
+      const otherChat = await prisma.chat.create({
+        data: { boardId: otherBoard.id, kind: 'GENERAL', title: 'General' },
+      });
+      await insertRequest({
+        projectId: project.id,
+        chatId: chat.id,
+        userId: ana.id,
+      });
+      await insertRequest({
+        projectId: other.id,
+        chatId: otherChat.id,
+        userId: ana.id,
+      });
+
+      await prisma.$executeRaw`DELETE FROM projects WHERE id = ${project.id}::uuid`;
+
+      const rows = await prisma.$queryRaw<{ project_id: string }[]>`
+        SELECT project_id FROM ai_requests`;
+      expect(rows).toEqual([{ project_id: other.id }]);
     });
 
     // 19
