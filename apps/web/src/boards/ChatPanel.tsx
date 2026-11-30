@@ -52,7 +52,7 @@ export function ChatPanel({
   const attach = useAttach(outbox, chat.id)
   const drop = useFileDrop((files) => attach(files))
   const serverAi = useServerAi()
-  const aiIsOn = project.aiEnabled && serverAi.data?.available !== false
+  const aiIsOn = project.aiEnabled && serverAi.data?.available === true
   const ai = useChatSummary(chat.id)
   const [asking, setAsking] = useState(false)
   return (

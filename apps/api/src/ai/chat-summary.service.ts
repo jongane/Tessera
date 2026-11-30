@@ -107,6 +107,14 @@ export class ChatSummaryService {
     const room =
       this.settings.maxInputChars - instructions.length - (card?.length ?? 0);
     const found = await this.loadMessages(chat.id, request.since, room);
+    if (found.messages.length === 0 && found.truncated) {
+      await this.save(
+        where,
+        instructions.length + (card?.length ?? 0),
+        'TOO_LONG',
+      );
+      throw new PayloadTooLargeException(TOO_LONG);
+    }
     if (found.messages.length === 0) {
       throw new BadRequestException(NO_MESSAGES);
     }
@@ -127,6 +135,11 @@ export class ChatSummaryService {
     try {
       first = await chunks.next();
     } catch (error) {
+      if (signal.aborted) {
+        // The person stopped before any text came: not a failure.
+        await this.close(requestId, 'STOPPED', 0);
+        throw new BadGatewayException(new AiUnavailableError().message);
+      }
       const declined = error instanceof AiDeclinedError;
       await this.close(requestId, declined ? 'DECLINED' : 'FAILED', 0);
       throw this.refusal(error);
@@ -150,7 +163,11 @@ export class ChatSummaryService {
       outcome = 'OK';
     } catch (error) {
       // The person stopping the summary is not a failure.
-      outcome = signal.aborted ? 'STOPPED' : 'FAILED';
+      outcome = signal.aborted
+        ? 'STOPPED'
+        : error instanceof AiDeclinedError
+          ? 'DECLINED'
+          : 'FAILED';
       throw error;
     } finally {
       // Also when the reader stops reading or the request is aborted: the

@@ -25,12 +25,18 @@ function offsetAt(at: number, timeZone: string): number {
 }
 
 // The moment (ISO text) the day `day` ("2026-11-09") starts in `timeZone`.
-// The offset is looked up at the guess, then again at the result, as the
-// offset can change within the day (summer time).
+// The offset can change near midnight (summer time), so both the offset
+// before and the one after are tried. When the clocks skip midnight, the day
+// starts at the moment of the change; when midnight happens twice, the first.
 export function startOfDayIn(day: string, timeZone: string): string {
   const [year, month, date] = day.split('-').map(Number)
   const wall = Date.UTC(year!, month! - 1, date)
-  let moment = wall - offsetAt(wall, timeZone)
-  moment = wall - offsetAt(moment, timeZone)
+  const DAY = 24 * 60 * 60 * 1000
+  const before = offsetAt(wall - DAY, timeZone)
+  const after = offsetAt(wall + DAY, timeZone)
+  const moments = [before, after]
+    .map((offset) => wall - offset)
+    .filter((moment) => offsetAt(moment, timeZone) === wall - moment)
+  const moment = moments.length > 0 ? Math.min(...moments) : wall - before
   return new Date(moment).toISOString()
 }
