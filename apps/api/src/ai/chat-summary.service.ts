@@ -68,7 +68,7 @@ interface Reservation {
   userId: string;
 }
 
-type Outcome = 'OK' | 'FAILED' | 'DECLINED';
+type Outcome = 'OK' | 'FAILED' | 'DECLINED' | 'STOPPED';
 
 // Summaries of a chat: the checks, the hourly limit, the audit row and the
 // stream from the provider. The summary is never saved, only the audit row
@@ -150,11 +150,15 @@ export class ChatSummaryService {
       outcome = 'OK';
     } catch (error) {
       // The person stopping the summary is not a failure.
-      outcome = signal.aborted ? 'OK' : 'FAILED';
+      outcome = signal.aborted ? 'STOPPED' : 'FAILED';
       throw error;
     } finally {
-      // Also when the reader stops reading: the request was made.
-      await this.close(requestId, outcome ?? 'OK', written);
+      // Also when the reader stops reading or the request is aborted: the
+      // request was made, but the text did not reach its end.
+      // The signal only fires when the reader left before the end, so a
+      // provider that ends quietly after an abort is still "stopped".
+      const stopped = outcome === null || (outcome === 'OK' && signal.aborted);
+      await this.close(requestId, stopped ? 'STOPPED' : outcome!, written);
     }
   }
 
