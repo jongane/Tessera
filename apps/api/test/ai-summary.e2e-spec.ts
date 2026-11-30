@@ -222,6 +222,9 @@ describe('Chat summaries (e2e)', () => {
       const stream = await streamSummary(app, cara.agent, general.id);
       expect(await stream.next()).toBe('The team agreed ');
       stream.abort();
+      // Give the server time to see that the connection closed before the
+      // provider goes on (the fake provider does not watch the signal).
+      await new Promise((resolve) => setTimeout(resolve, 500));
       release();
 
       const rows = await logged();
