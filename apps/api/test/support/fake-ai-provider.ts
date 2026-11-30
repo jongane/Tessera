@@ -35,6 +35,11 @@ export class FakeAiProvider implements AiProvider {
   // look at what the person has received so far.
   gate: Promise<void> | null = null;
 
+  // Settles when the request of the latest call is aborted (the person
+  // pressed Stop or closed the page), so a test can wait for the server to
+  // notice instead of guessing a time.
+  aborted: Promise<void> = Promise.resolve();
+
   get text(): string {
     return this.chunks.join('');
   }
@@ -57,6 +62,11 @@ export class FakeAiProvider implements AiProvider {
     this.calls.push({
       instructions: input.instructions,
       transcript: input.transcript,
+    });
+    const { signal } = input;
+    this.aborted = new Promise<void>((resolve) => {
+      if (signal?.aborted) resolve();
+      signal?.addEventListener('abort', () => resolve(), { once: true });
     });
     if (this.mode === 'declined') {
       throw new AiDeclinedError();

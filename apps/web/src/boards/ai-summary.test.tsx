@@ -144,6 +144,35 @@ describe('The AI note and the Summarise button (criterion 25)', () => {
   })
 
   // 25
+  it('shows nothing about AI until the server says it is set up', async () => {
+    let answer!: () => void
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    server.use(
+      http.get('/api/server/ai', async () => {
+        await answered
+        return HttpResponse.json(claude)
+      }),
+    )
+    openChat({ project: aiOn })
+    await messageList()
+
+    expect(
+      within(chatPanel()).queryByText(/AI is on for this project/),
+    ).not.toBeInTheDocument()
+    expect(
+      within(chatPanel()).queryByRole('button', { name: 'Summarise' }),
+    ).not.toBeInTheDocument()
+
+    answer()
+    expect(
+      await within(chatPanel()).findByRole('button', { name: 'Summarise' }),
+    ).toBeVisible()
+    expect(
+      within(chatPanel()).getByText(/AI is on for this project/),
+    ).toBeVisible()
+  })
+
+  // 25
   it('shows them in any chat of the project, not only the general one', async () => {
     await open({ chat: releasePlan })
 
