@@ -10,6 +10,7 @@ import { Dialog, DialogClose } from '../ui/Dialog'
 import { checkForm } from '../ui/form-errors'
 import { TextField } from '../ui/TextField'
 import { startOfDayIn } from './day-start'
+import { MessageBody } from './message-markdown'
 
 // "Summarise" in a chat: pick the range, and optionally what to focus on.
 // `timeZone` is the project's, so "since 9 November" means the same moment
@@ -102,11 +103,13 @@ export function SummariseDialog({
 // person who asked sees it, until they post it to the chat.
 export function SummaryPanel({
   summary,
+  projectId,
   onStop,
   onPost,
   onClose,
 }: {
   summary: SummaryState
+  projectId: string
   onStop: () => void
   onPost: () => void
   onClose: () => void
@@ -120,7 +123,9 @@ export function SummaryPanel({
     >
       {error && <Alert>{error}</Alert>}
       {text !== '' && (
-        <p className="min-h-0 overflow-y-auto whitespace-pre-wrap">{text}</p>
+        <div className="min-h-0 overflow-y-auto">
+          <MessageBody markdown={text} projectId={projectId} />
+        </div>
       )}
       {status === 'writing' && text === '' && (
         <p className="text-muted">Writing the summary…</p>
