@@ -256,7 +256,7 @@ describe('AI tables (database)', () => {
     });
 
     // 19
-    it.each(['ok', 'failed', 'declined', 'too_long'])(
+    it.each(['ok', 'failed', 'declined', 'too_long', 'stopped'])(
       'accepts the outcome %s',
       async (outcome) => {
         const { ana, project, chat } = await setUp();
@@ -268,8 +268,8 @@ describe('AI tables (database)', () => {
       },
     );
 
-    // 19
-    it('refuses an outcome that is not one of the four', async () => {
+    // 19, decision 21 (a summary the person stopped is not a failure)
+    it('refuses an outcome that is not one of the five', async () => {
       const { ana, project, chat } = await setUp();
 
       await expect(

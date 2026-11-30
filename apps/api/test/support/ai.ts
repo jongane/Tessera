@@ -112,7 +112,7 @@ export async function seedRequests(
     userId: string;
     count: number;
     minutesAgo?: number;
-    outcome?: 'ok' | 'failed' | 'declined' | 'too_long';
+    outcome?: 'ok' | 'failed' | 'declined' | 'too_long' | 'stopped';
   },
 ): Promise<void> {
   // Written as SQL text so it works whether kind and outcome are enums or
@@ -206,10 +206,12 @@ export async function streamSummary(
   const { port } = (
     app.getHttpServer() as unknown as Server
   ).address() as AddressInfo;
+  const controller = new AbortController();
   const response = await fetch(
     `http://127.0.0.1:${port}/api/chats/${chatId}/summary`,
     {
       method: 'POST',
+      signal: controller.signal,
       headers: {
         'content-type': 'application/json',
         cookie: cookieOf(agent),
@@ -221,6 +223,10 @@ export async function streamSummary(
   const decoder = new TextDecoder();
   return {
     status: response.status,
+    // The person stops the summary or closes the page: the request is aborted.
+    abort(): void {
+      controller.abort();
+    },
     async next(): Promise<string | null> {
       const { done, value } = await reader.read();
       return done ? null : decoder.decode(value, { stream: true });

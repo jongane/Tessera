@@ -203,6 +203,48 @@ describe('Chat summaries (e2e)', () => {
     });
   });
 
+  describe('when the person stops the summary (decision 21)', () => {
+    async function logged() {
+      // The row is closed a moment after the connection is.
+      for (let tries = 0; tries < 50; tries++) {
+        const rows = await aiRequests(prisma);
+        if (rows.length === 1 && rows[0]!.outcome !== 'failed') return rows;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return aiRequests(prisma);
+    }
+
+    // 21
+    it('logs outcome stopped, with the characters written so far, when the request is aborted', async () => {
+      const { cara, general } = await aiScenario(app, prisma);
+      const release = provider.hold();
+
+      const stream = await streamSummary(app, cara.agent, general.id);
+      expect(await stream.next()).toBe('The team agreed ');
+      stream.abort();
+      release();
+
+      const rows = await logged();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.outcome).toBe('stopped');
+      // At least the first piece (16 characters); never more than the whole.
+      expect(rows[0]!.output_chars).toBeGreaterThanOrEqual(16);
+      expect(rows[0]!.output_chars).toBeLessThanOrEqual(34);
+    });
+
+    // 21
+    it('still logs ok when the summary is read to the end', async () => {
+      const { cara, general } = await aiScenario(app, prisma);
+
+      await summarise(cara.agent, general.id);
+
+      const rows = await aiRequests(prisma);
+      expect(rows.map((r) => [r.outcome, r.output_chars])).toEqual([
+        ['ok', 34],
+      ]);
+    });
+  });
+
   describe('when the server has no AI (criterion 12)', () => {
     // 12
     it('gives 503 even for a project where AI is on, and asks nothing', async () => {

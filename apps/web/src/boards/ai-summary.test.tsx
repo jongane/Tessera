@@ -395,6 +395,43 @@ describe('The summary panel (criterion 27)', () => {
   })
 })
 
+describe('The summary shown as Markdown (decision 22)', () => {
+  const MARKDOWN = '**Decisions**\n\n- ship on Friday\n- freeze on Thursday'
+
+  // 22
+  it('shows bold and a list as formatting, not as the marks that were written', async () => {
+    server.use(wholeSummary(MARKDOWN).handler)
+    const { user } = await open()
+    await ask(user)
+
+    const panel = await summaryPanel()
+
+    expect((await within(panel).findByText('Decisions')).tagName).toBe('STRONG')
+    expect(
+      within(panel)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['ship on Friday', 'freeze on Thursday'])
+    expect(panel).not.toHaveTextContent('**')
+  })
+
+  // 22
+  it('formats the text while it is still being written', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+    await ask(user)
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+
+    api.write('**Decisions**\n\n- ship on Friday')
+    const panel = await summaryPanel()
+
+    expect((await within(panel).findByText('Decisions')).tagName).toBe('STRONG')
+    expect(await within(panel).findAllByRole('listitem')).toHaveLength(1)
+    api.end()
+  })
+})
+
 describe('Post to chat, Copy and Close (criterion 28)', () => {
   // The summary has arrived and is shown.
   async function summarised(options: Parameters<typeof open>[0] = {}) {
