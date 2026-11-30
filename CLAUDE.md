@@ -110,7 +110,9 @@ Run from the repository root in PowerShell. `-w apps/api` means "run inside the 
 | Format | `npm run format -w apps/api` |
 | Build | `npm run build -w apps/api` |
 
-Database and end-to-end tests need PostgreSQL and SeaweedFS (file storage) running: `docker compose up -d` (from the repository root) starts both. They also need an `apps/api/.env` copied from `apps/api/.env.example`, which holds the storage settings (`S3_*`, `TEST_S3_BUCKET`) and `FILE_SIZE_LIMIT_MB`. The API refuses to start if a storage setting is missing.
+After pulling a change that adds a Prisma migration, run `npm install` (or `npx prisma generate` in `apps/api`) so the generated database client matches the schema, then `npm run db:migrate -w apps/api`.
+
+Database and end-to-end tests need PostgreSQL and SeaweedFS (file storage) running: `docker compose up -d` (from the repository root) starts both. They also need an `apps/api/.env` copied from `apps/api/.env.example`, which holds the storage settings (`S3_*`, `TEST_S3_BUCKET`) and `FILE_SIZE_LIMIT_MB`. The API refuses to start if a storage setting is missing. The `AI_*` settings in the same file are optional: with no `AI_PROVIDER`, AI is not set up, and tests use a fake provider, never a real AI service. A wrong `AI_*` setting also stops the start.
 
 The API listens on http://localhost:3000. Stop a running server with Ctrl+C.
 

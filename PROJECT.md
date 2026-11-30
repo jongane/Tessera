@@ -47,8 +47,9 @@ Teams running complex projects usually split their work across a chat tool (e.g.
 AI assistance is part of the core design, not an add-on.
 
 - First features: summarise a chat, and answer questions about a project.
-- Claude is the first supported provider. A small provider layer lets teams choose their own provider, including a locally hosted model.
-- Privacy by default: AI is off for every project. Only a project admin can turn it on, and it then applies to that whole project.
+- Claude is the first supported provider. A small provider layer also supports any OpenAI-compatible service, which covers locally hosted models (such as Ollama, LM Studio or vLLM).
+- The server admin sets AI up once for the whole server, in the server's environment settings: which provider, which model and the key. Keys never pass through the web app or the database. Project admins do not choose a provider or enter keys; they only switch AI on or off for their project ([ADR 0004](docs/adr/0004-ai-set-up-per-server-behind-a-provider-layer.md)).
+- Privacy by default: AI is off for every project. Only a project admin can turn it on, and it then applies to that whole project. Switching it on first asks "Are you sure?" and names where the text will be sent.
 - The assistant proposes, and people approve, before anything is changed.
 
 ## Version 1 (MVP) scope

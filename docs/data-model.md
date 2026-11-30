@@ -65,17 +65,17 @@ erDiagram
 | Column | A kanban column | id, board_id, name, position |
 | Card | Task or user story | id, board_id, column_id, title, description, position (more fields planned: see below) |
 | Chat | A conversation on a board | id, board_id, card_id (optional), kind |
-| Message | One chat message (built; the body is Markdown) | id, chat_id, author_id (empty once that account is deleted), body, created_at, edited_at (empty until edited), deleted_at and deleted_by_id (both empty until deleted; deleted_by_id also empties if the deleter's account is deleted) |
+| Message | One chat message (built; the body is Markdown) | id, chat_id, author_id (empty once that account is deleted), body, is_ai_summary (true for a message posted from an AI summary, which shows an "AI summary" tag; default false), created_at, edited_at (empty until edited), deleted_at and deleted_by_id (both empty until deleted; deleted_by_id also empties if the deleter's account is deleted) |
 | File | An uploaded file's details (built for files on cards and messages; the bytes are in the file store, see "Files" below) | id, project_id, card_id, message_id or pending_chat_id (exactly one; a pending file is one uploaded into a chat's message box and not sent yet), uploader_id (empty once that account is deleted), name, size (bytes), mime_type (the type the API detected, see below), storage_key (unique), created_at |
 | Link | Connection between cards, chats and messages, with a type the person picks from a list the project admin keeps (agreed 2026-10-31; not built yet, comes after the MVP, see [roadmap.md](roadmap.md)) | from_type, from_id, to_type, to_id, link type |
-| ProjectAiConfig | Whether AI is on for a project, and which provider it uses | project_id, enabled, enabled_by, enabled_at, provider, model, encrypted_api_key |
-| AiRequest | Audit log of AI use | id, chat_id, user_id, kind, provider, created_at |
+| ProjectAiConfig | Whether AI is on for a project (built). A project with no row has AI off. Which provider, model and key to use is the server admin's setting, never kept here ([ADR 0004](adr/0004-ai-set-up-per-server-behind-a-provider-layer.md)) | project_id (the key), enabled (default false), enabled_by_id (empty once that account is deleted), enabled_at |
+| AiRequest | Audit log of AI use, one row for each request (built, see "AI" below) | id, project_id, chat_id (empty once the chat is deleted), user_id (empty once the account is deleted), kind, provider, model, input_chars, output_chars, outcome, created_at |
 
 ## Rules the database must enforce
 
 1. A card has at most one chat: `Chat.card_id` is unique and optional.
 2. Each board has exactly one chat with kind `general`, and it has no card.
-3. `ProjectAiConfig.enabled` defaults to false. No AI request is allowed for a project where it is false, and only a member with the admin role can change it.
+3. `ProjectAiConfig.enabled` defaults to false. No AI request is allowed for a project where it is false, and only a member with the admin role can change it. The database holds the default; the API (`AiService`, `ChatSummaryService`) enforces the rest.
 4. A file belongs to exactly one thing: a card, a message, or (while pending, not sent yet) a chat. Built and tested (`files_one_owner`, see "Files" below).
 5. Deleting a message marks it deleted (`deleted_at`, and `deleted_by_id` for who did it); it is not erased and its text is kept, because the web app shows a deleted message crossed out for everyone to read (agreed 2026-11-09). Its files are removed: their rows and stored objects are deleted (decided 2026-11-14). A delete is final: the message cannot be edited or deleted again (the API refuses both).
 6. All IDs are UUIDs, so they do not reveal how many records exist.
@@ -109,6 +109,18 @@ The File table (migration `add_files`) holds a file's details. Its bytes are in 
 - Deleting a card or a project deletes its file rows (and a message's files go with the message row, in the same way). Only the API can delete the stored objects, so it does that itself when a card is deleted (or its files are moved to another card first). A deleted message keeps its row and text (rule 5), but the API removes its files too: rows in the same transaction as the delete, objects once it has committed. Deleting boards and projects is not built yet; when it is, it must delete their files' stored objects as well.
 - The Activity kinds `FILE_ADDED`, `FILE_REMOVED` and `FILE_MOVED` are part of the `activity_kind` type. History stays append-only. A `FILE_MOVED` line is written on the card that took the file, and a `FILE_REMOVED` for a file removed while its card is deleted with a move goes on that same card.
 
+### AI
+
+Migrations `ai_summaries` and `ai_request_stopped`; tested in `apps/api/src/ai/ai-tables.db-spec.ts`.
+
+- **ProjectAiConfig** has one row per project, made the first time an admin switches AI on or off. No row means AI is off. `enabled_by_id` and `enabled_at` record who switched it on and when; they are only changed when AI is switched on. Deleting the project deletes the row; deleting the account that switched it on keeps the row and empties `enabled_by_id`.
+- **AiRequest** is the audit log: one row for each summary request that reached the AI. It holds who asked, which project and chat, which provider and model, how many characters were sent (`input_chars`) and written (`output_chars`), the outcome and when. It never holds the summary, the focus words or the chat text (agreed 2026-11-29). There is no screen for it yet; a project admin screen comes later.
+  - `kind` is `chat_summary` or `project_question` (the second is for the next pull request and is not used yet).
+  - `outcome` is `ok` (the summary ended normally), `failed` (the AI service did not answer, or the text broke off), `declined` (the AI refused), `too_long` (the chat was too long to send; nothing was sent) or `stopped` (the person pressed Stop or closed the page; `output_chars` is what had been written by then, agreed 2026-11-30). A request that is under way is saved as `failed` and updated when it ends, so a crash does not leave it looking successful.
+  - Foreign keys: deleting a project deletes its rows; deleting a chat keeps them and empties `chat_id`; deleting an account keeps them and empties `user_id`.
+  - An index on (`user_id`, `created_at`) serves the hourly limit, which counts a person's rows from the last hour in all projects, except `too_long` ones.
+- **`messages.is_ai_summary`** is set when a person posts an AI summary to the chat (the request has `aiSummary: true`, see [api.md](api.md)). The message is otherwise a normal message of that person, and can be edited and deleted like any other. The tag stays after an edit.
+
 ## Behaviour decided so far
 
 - A new board starts with the columns To do, In progress and Done, and its general chat.
@@ -119,8 +131,8 @@ The File table (migration `add_files`) holds a file's details. Its bytes are in 
 
 - **"Chat", not "channel".** A card's chat and a board's chat are the same kind of thing. Until 2026-10-31 the database and code called it a thread; the migration `rename_threads_to_chats` renamed the table in place, keeping its rows. "Thread" now means only the replies to one message (CONTEXT.md).
 - **Generic Link table.** One table is simple, but the database cannot check that the target exists. The alternative is separate tables for each kind of link, which is stricter but longer. Revisit when links are built.
-- **AI settings.** AI is switched on per project by an admin, so the setting lives in `ProjectAiConfig`. Once on, every chat in the project can be sent to the AI provider. A way to exclude individual chats may be added later.
-- **API keys.** Stored encrypted and never returned by the API.
+- **AI settings.** AI is switched on per project by an admin, so the on/off setting lives in `ProjectAiConfig`. Once on, every chat in the project can be sent to the AI provider. A way to exclude individual chats may be added later. Which provider and model are used is a server setting, not a project one ([ADR 0004](adr/0004-ai-set-up-per-server-behind-a-provider-layer.md)).
+- **API keys.** Keys live in the server's environment settings (`AI_API_KEY`), never in the database, and are never returned by the API. (This replaces the earlier plan to store them encrypted per project; decided 2026-11-29.)
 
 ## Card features (planned)
 
