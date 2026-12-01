@@ -402,6 +402,68 @@ describe('The summary panel (criterion 27)', () => {
     }
   })
 
+  // Decision 24. After some text the status cannot change any more, so the
+  // API ends the text with this marker: a NUL character, then "declined"
+  // (NUL cannot be in a summary the API sends on). The wire form is the
+  // tester's pick; see the report.
+  it('hides the half-written text and says "The AI declined to summarise this chat." when the AI declines after some text', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+    await ask(user)
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+    api.write('Partly written ')
+    const panel = await summaryPanel()
+    await within(panel).findByText(/Partly written/)
+
+    api.write('\u0000declined')
+    api.end()
+
+    expect(await within(panel).findByRole('alert')).toHaveTextContent(
+      'The AI declined to summarise this chat.',
+    )
+    expect(panel).not.toHaveTextContent('Partly written')
+    expect(panel).not.toHaveTextContent('declined\u0000')
+    for (const name of ['Post to chat', 'Copy', 'Stop']) {
+      expect(
+        within(panel).queryByRole('button', { name }),
+      ).not.toBeInTheDocument()
+    }
+    expect(within(panel).getByRole('button', { name: 'Close' })).toBeVisible()
+    await expectNoAccessibilityProblems(panel)
+  })
+
+  // Decision 26: the API cuts the stream when AI is switched off, so the
+  // person sees the existing "stopped early" message, and the text so far.
+  it('keeps the text so far and "The summary stopped early. Try again." when AI is switched off while it is written', async () => {
+    const cut = summaryCutAfter('Half of the summary')
+    try {
+      const { user } = await open()
+      await ask(user)
+      server.use(
+        http.get('/api/projects/by-code/WEB', () => HttpResponse.json(website)),
+        http.get(`/api/projects/${website.id}`, () =>
+          HttpResponse.json(website),
+        ),
+      )
+      await live.projectChanged()
+
+      await waitFor(() =>
+        expect(
+          within(chatPanel()).queryByRole('button', { name: 'Summarise' }),
+        ).not.toBeInTheDocument(),
+      )
+      const panel = await summaryPanel()
+      expect(await within(panel).findByRole('alert')).toHaveTextContent(
+        'The summary stopped early. Try again.',
+      )
+      expect(panel).toHaveTextContent('Half of the summary')
+      expect(within(panel).getByRole('button', { name: 'Close' })).toBeVisible()
+    } finally {
+      cut.restore()
+    }
+  })
+
   // 27
   it('shows no error when the writing ends normally', async () => {
     const api = streamedSummary()

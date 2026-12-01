@@ -19,6 +19,9 @@ import {
 export interface AiCall {
   instructions: string;
   transcript: string;
+  // The most the provider may write (decision 27). The plan says only that
+  // "the provider gets a max output setting"; the name is the tester's.
+  maxOutputChars?: number;
 }
 
 export class FakeAiProvider implements AiProvider {
@@ -57,11 +60,13 @@ export class FakeAiProvider implements AiProvider {
   async *summarise(input: {
     instructions: string;
     transcript: string;
+    maxOutputChars?: number;
     signal?: AbortSignal;
   }): AsyncIterable<string> {
     this.calls.push({
       instructions: input.instructions,
       transcript: input.transcript,
+      maxOutputChars: input.maxOutputChars,
     });
     const { signal } = input;
     this.aborted = new Promise<void>((resolve) => {

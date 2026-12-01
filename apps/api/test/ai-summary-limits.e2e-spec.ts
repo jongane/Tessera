@@ -106,10 +106,9 @@ describe('Summary limits and the audit log (e2e)', () => {
       ]);
     });
 
-    // 17
-    it('does not count toward the hourly limit', async () => {
+    // 17, decision 27 (replaces "does not count toward the hourly limit")
+    it('counts toward the hourly limit: 25 requests and 5 too long ones use it up', async () => {
       const { cara, general, project } = await longChat();
-      // 25 requests that count, and 10 that were too long.
       await seedRequests(prisma, {
         projectId: project.id,
         chatId: general.id,
@@ -120,17 +119,33 @@ describe('Summary limits and the audit log (e2e)', () => {
         projectId: project.id,
         chatId: general.id,
         userId: cara.user.id,
-        count: 10,
+        count: 5,
         outcome: 'too_long',
       });
 
-      await summarise(cara.agent, general.id).expect(413);
       const response = await summarise(cara.agent, general.id, {
         since: LAST_DAY,
+      }).expect(429);
+
+      expect(response.body.message).toBe(LIMIT);
+      expect(provider.calls).toHaveLength(0);
+    });
+
+    // 17, decision 27
+    it('counts the request that was too long itself: the one after the 30th is refused', async () => {
+      const { cara, general, project } = await longChat();
+      await seedRequests(prisma, {
+        projectId: project.id,
+        chatId: general.id,
+        userId: cara.user.id,
+        count: 29,
       });
 
-      // 25 counted before; the 26th is fine, whatever the 10 + 1 too long.
-      expect(SUMMARY_OK).toContain(response.status);
+      // The 30th request is too long, and still uses the last of the hour.
+      await summarise(cara.agent, general.id).expect(413);
+      await summarise(cara.agent, general.id, { since: LAST_DAY }).expect(429);
+
+      expect(provider.calls).toHaveLength(0);
     });
   });
 

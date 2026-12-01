@@ -20,7 +20,7 @@ import { startTestApp } from './support/test-app.js';
 // AI PR A, "Summaries" (acceptance criteria 10, 11, 12, 16 and 21):
 // POST /api/chats/:chatId/summary { since?, focus? } answers with text that is
 // streamed as it is written; POST /api/chats/:chatId/messages takes
-// aiSummary: true. The plan does not say whether a summary answers 200 or
+// aiSummary: true (only while AI is on for the project, decision 25). The plan does not say whether a summary answers 200 or
 // 201, so both count.
 const NUL_MESSAGE = 'This contains a hidden character that can’t be saved';
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
@@ -395,8 +395,10 @@ describe('Chat summaries (e2e)', () => {
       expect(single.body.isAiSummary).toBe(true);
     });
 
-    // Decision 20
-    it('lets a summary be posted when AI was never switched on for the project', async () => {
+    // Decision 25 (replaces the earlier "may be posted when AI was never
+    // switched on"). 403 "AI is off for this project." is the tester's pick,
+    // as for a summary asked while AI is off.
+    it('refuses aiSummary true with 403 "AI is off for this project." when AI was never switched on, and saves no message', async () => {
       const scenario = await boardScenario(app);
       const chats = (
         await scenario.ana.agent.get(`/api/boards/${scenario.board.id}/chats`)
@@ -405,14 +407,19 @@ describe('Chat summaries (e2e)', () => {
 
       const response = await scenario.cara.agent
         .post(`/api/chats/${general.id}/messages`)
-        .send({ body: 'A summary made earlier', aiSummary: true })
-        .expect(201);
+        .send({ body: 'A summary made earlier', aiSummary: true });
 
-      expect(response.body.isAiSummary).toBe(true);
+      expect(response.status).toBe(403);
+      expect(response.body.message).toBe('AI is off for this project.');
+      const listed = await scenario.cara.agent
+        .get(`/api/chats/${general.id}/messages`)
+        .expect(200);
+      expect(listed.body.messages).toEqual([]);
     });
 
-    // Decision 20
-    it('lets a summary be posted after AI has been switched off', async () => {
+    // Decision 25 (replaces "a summary may be posted after AI is switched
+    // off", decision 20).
+    it('refuses aiSummary true once AI has been switched off', async () => {
       const { ana, cara, general, project } = await aiScenario(app, prisma);
       const summary = await summarise(cara.agent, general.id);
       await ana.agent
@@ -421,10 +428,52 @@ describe('Chat summaries (e2e)', () => {
 
       const response = await cara.agent
         .post(`/api/chats/${general.id}/messages`)
-        .send({ body: summary.text, aiSummary: true })
+        .send({ body: summary.text, aiSummary: true });
+
+      expect(response.status).toBe(403);
+      expect(response.body.message).toBe('AI is off for this project.');
+    });
+
+    // Decision 25
+    it('still takes an ordinary message, and aiSummary false, while AI is off', async () => {
+      const scenario = await boardScenario(app);
+      const chats = (
+        await scenario.ana.agent.get(`/api/boards/${scenario.board.id}/chats`)
+      ).body as { id: string; kind: string }[];
+      const general = chats.find((c) => c.kind === 'GENERAL')!;
+
+      await scenario.cara.agent
+        .post(`/api/chats/${general.id}/messages`)
+        .send({ body: 'Hello' })
+        .expect(201);
+      const explicit = await scenario.cara.agent
+        .post(`/api/chats/${general.id}/messages`)
+        .send({ body: 'Hello again', aiSummary: false })
         .expect(201);
 
-      expect(response.body.isAiSummary).toBe(true);
+      expect(explicit.body.isAiSummary).toBe(false);
+    });
+
+    // Decision 25
+    it('removes the AI summary tag when the message is edited', async () => {
+      const { cara, general } = await aiScenario(app);
+      const posted = await cara.agent
+        .post(`/api/chats/${general.id}/messages`)
+        .send({ body: 'The team agreed to ship on Friday.', aiSummary: true })
+        .expect(201);
+      expect(posted.body.isAiSummary).toBe(true);
+
+      const edited = await cara.agent
+        .patch(`/api/messages/${posted.body.id}`)
+        .send({ body: 'I now say something quite different.' })
+        .expect(200);
+
+      expect(edited.body.isAiSummary).toBe(false);
+      const single = await cara.agent
+        .get(`/api/messages/${posted.body.id}`)
+        .expect(200);
+      expect(single.body.isAiSummary).toBe(false);
+      expect(single.body.body).toBe('I now say something quite different.');
     });
 
     // 21
