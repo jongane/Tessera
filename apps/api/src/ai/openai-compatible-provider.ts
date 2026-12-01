@@ -30,6 +30,9 @@ export class OpenAiCompatibleProvider implements AiProvider {
           body: JSON.stringify({
             model: this.options.model,
             stream: true,
+            ...(input.maxOutputChars === undefined
+              ? {}
+              : { max_tokens: Math.ceil(input.maxOutputChars / 3) }),
             messages: [
               { role: 'system', content: input.instructions },
               { role: 'user', content: input.transcript },

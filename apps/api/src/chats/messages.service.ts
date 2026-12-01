@@ -15,6 +15,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { boardsVisibleTo } from '../boards/board-access.js';
 import { retryOnCollision } from '../common/retry-on-collision.js';
 import { inUploadOrder, toFileInfo, withUploader } from '../files/file-view.js';
+import { AI_IS_OFF } from '../ai/chat-summary.service.js';
 import { FilesService } from '../files/files.service.js';
 
 export const PAGE_SIZE = 50;
@@ -121,6 +122,7 @@ export class MessagesService {
     isAiSummary = false,
   ): Promise<{ message: MessageView; created: boolean }> {
     await this.findVisibleChat(userId, chatId);
+    if (isAiSummary) await this.requireAiOn(chatId);
     if (id !== undefined) {
       const saved = await this.findSentOrNothing(userId, chatId, id);
       if (saved) return { message: saved, created: false };
@@ -249,7 +251,7 @@ export class MessagesService {
           if (body === '') await refuseBlankWithoutFiles(tx, message.id);
           await tx.message.update({
             where: { id: message.id },
-            data: { body, editedAt: new Date() },
+            data: { body, editedAt: new Date(), isAiSummary: false },
           });
         }),
       collision,
@@ -309,6 +311,21 @@ export class MessagesService {
       data: { deletedAt: new Date(), deletedById: userId },
     });
     return files.map((file) => file.storageKey);
+  }
+
+  // The "AI summary" tag is only given while AI is on for the project.
+  private async requireAiOn(chatId: string): Promise<void> {
+    const chat = await this.prisma.chat.findUnique({
+      where: { id: chatId },
+      select: { board: { select: { projectId: true } } },
+    });
+    const config = chat
+      ? await this.prisma.projectAiConfig.findUnique({
+          where: { projectId: chat.board.projectId },
+          select: { enabled: true },
+        })
+      : null;
+    if (!config?.enabled) throw new ForbiddenException(AI_IS_OFF);
   }
 
   private async findVisibleChat(userId: string, chatId: string) {

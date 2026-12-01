@@ -8,6 +8,9 @@ export interface SummariseInput {
   instructions: string;
   // The chat, as data inside markers.
   transcript: string;
+  // The most characters the summary may have; the provider turns it into its
+  // own maximum output setting.
+  maxOutputChars?: number;
   // Stops the request when the person stops waiting.
   signal?: AbortSignal;
 }

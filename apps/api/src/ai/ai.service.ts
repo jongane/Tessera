@@ -2,6 +2,7 @@ import { ConflictException, Inject, Injectable } from '@nestjs/common';
 import type { ServerAi } from '@tessera/shared';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { requireAdmin } from '../projects/project-access.js';
+import { RunningSummaries } from './running-summaries.js';
 import { AI_SETTINGS, type AiSettings } from './ai-settings.js';
 
 export const AI_NOT_SET_UP = 'Your server admin hasn’t set up AI yet.';
@@ -12,6 +13,7 @@ export class AiService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(AI_SETTINGS) private readonly settings: AiSettings,
+    private readonly running: RunningSummaries,
   ) {}
 
   // Only the kind of provider, never the key or the address.
@@ -62,6 +64,9 @@ export class AiService {
       create: { projectId, ...on },
       update: on,
     });
+    if (!enabled) {
+      this.running.cutAll(projectId);
+    }
     return { enabled };
   }
 }

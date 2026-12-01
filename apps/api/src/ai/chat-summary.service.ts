@@ -31,12 +31,20 @@ import {
   type CardDetails,
   type TranscriptMessage,
 } from './ai-prompt.js';
+import { RunningSummaries, type RunningSummary } from './running-summaries.js';
 import { AI_SETTINGS, type AiSettings } from './ai-settings.js';
 
 export const AI_IS_OFF = 'AI is off for this project.';
 export const TOO_LONG =
   'This is too long to summarise. Pick a later start date.';
 export const NO_MESSAGES = 'There are no messages to summarise in this range.';
+
+export const NOTHING_WRITTEN = 'The AI didn’t write anything. Try again.';
+// The text a summary ends with when the AI declined after some text. The web
+// app reads it (a NUL character cannot be in the text itself).
+export const DECLINED_MARKER = '\u0000declined';
+// A summary always fits a message.
+export const MAX_OUTPUT_CHARS = 10_000;
 
 const BATCH = 200;
 const HOUR_MS = 60 * 60 * 1000;
@@ -81,6 +89,7 @@ export class ChatSummaryService {
     private readonly prisma: PrismaService,
     @Inject(AI_SETTINGS) private readonly settings: AiSettings,
     @Inject(AI_PROVIDER) private readonly provider: AiProvider | null,
+    private readonly running: RunningSummaries,
   ) {}
 
   // Checks the request and asks the provider. Throws (before any text is
@@ -128,46 +137,100 @@ export class ChatSummaryService {
     }
 
     const requestId = await this.reserve(where, inputChars);
+    const run = this.running.start(where.projectId, signal);
     const chunks = provider
-      .summarise({ instructions, transcript, signal })
+      .summarise({
+        instructions,
+        transcript,
+        maxOutputChars: MAX_OUTPUT_CHARS,
+        signal: run.signal,
+      })
       [Symbol.asyncIterator]();
     let first: IteratorResult<string>;
     try {
-      first = await chunks.next();
+      first = await this.nextText(chunks, run);
     } catch (error) {
-      if (signal.aborted) {
-        // The person stopped before any text came: not a failure.
-        await this.close(requestId, 'STOPPED', 0);
-        throw new BadGatewayException(new AiUnavailableError().message);
-      }
-      const declined = error instanceof AiDeclinedError;
-      await this.close(requestId, declined ? 'DECLINED' : 'FAILED', 0);
-      throw this.refusal(error);
+      run.end();
+      await this.close(requestId, this.outcomeOf(error, signal), 0);
+      throw this.refusal(error, signal);
     }
-    return this.relay(requestId, first, chunks, signal);
+    if (first.done) {
+      run.end();
+      await this.close(requestId, 'FAILED', 0);
+      throw new BadGatewayException(NOTHING_WRITTEN);
+    }
+    return this.relay(requestId, first.value, chunks, run, signal);
   }
 
+  private outcomeOf(error: unknown, signal: AbortSignal): Outcome {
+    if (signal.aborted) {
+      // The person stopped before any text came: not a failure.
+      return 'STOPPED';
+    }
+    return error instanceof AiDeclinedError ? 'DECLINED' : 'FAILED';
+  }
+
+  // The next piece with text in it (NUL characters and empty pieces dropped),
+  // or done. Gives up at once when the summary is cut, without waiting for a
+  // provider that is slow to notice.
+  private async nextText(
+    chunks: AsyncIterator<string>,
+    run: RunningSummary,
+  ): Promise<IteratorResult<string>> {
+    for (;;) {
+      const next = await Promise.race([chunks.next(), run.cut]);
+      if (next.done) {
+        return next;
+      }
+      const text = next.value.split('\u0000').join('');
+      if (text !== '') {
+        return { done: false, value: text };
+      }
+    }
+  }
+
+  // Sends the text on until the AI ends, the cap is reached or the summary is
+  // cut. A decline after text is written as a marker the web app reads, since
+  // the status can no longer change.
   private async *relay(
     requestId: string,
-    first: IteratorResult<string>,
+    firstText: string,
     chunks: AsyncIterator<string>,
+    run: RunningSummary,
     signal: AbortSignal,
   ): AsyncIterable<string> {
     let written = 0;
     let outcome: Outcome | null = null;
     try {
-      for (let next = first; !next.done; next = await chunks.next()) {
+      for (
+        let next: IteratorResult<string> = { done: false, value: firstText };
+        !next.done;
+        next = await this.nextText(chunks, run)
+      ) {
+        const room = MAX_OUTPUT_CHARS - written;
+        if (next.value.length >= room) {
+          const piece = cutAt(next.value, room);
+          written += piece.length;
+          yield piece;
+          await this.stopProvider(chunks, run);
+          break;
+        }
         written += next.value.length;
         yield next.value;
       }
       outcome = 'OK';
     } catch (error) {
       // The person stopping the summary is not a failure.
-      outcome = signal.aborted
-        ? 'STOPPED'
-        : error instanceof AiDeclinedError
-          ? 'DECLINED'
-          : 'FAILED';
+      if (signal.aborted) {
+        outcome = 'STOPPED';
+        throw error;
+      }
+      if (error instanceof AiDeclinedError && !run.wasCut()) {
+        outcome = 'DECLINED';
+        yield DECLINED_MARKER;
+        return;
+      }
+      outcome = 'FAILED';
       throw error;
     } finally {
       // Also when the reader stops reading or the request is aborted: the
@@ -175,7 +238,21 @@ export class ChatSummaryService {
       // The signal only fires when the reader left before the end, so a
       // provider that ends quietly after an abort is still "stopped".
       const stopped = outcome === null || (outcome === 'OK' && signal.aborted);
+      run.end();
       await this.close(requestId, stopped ? 'STOPPED' : outcome!, written);
+    }
+  }
+
+  // Tells the AI service to stop; what it says on the way out does not matter.
+  private async stopProvider(
+    chunks: AsyncIterator<string>,
+    run: RunningSummary,
+  ): Promise<void> {
+    run.stop();
+    try {
+      await chunks.return?.();
+    } catch {
+      // Nothing more to do.
     }
   }
 
@@ -204,12 +281,11 @@ export class ChatSummaryService {
     return this.provider;
   }
 
-  // Requests that were too long do not count.
+  // Every request counts, also one that was too long or gave nothing.
   private countLastHour(db: Prisma.TransactionClient, userId: string) {
     return db.aiRequest.count({
       where: {
         userId,
-        outcome: { not: 'TOO_LONG' },
         createdAt: { gt: new Date(Date.now() - HOUR_MS) },
       },
     });
@@ -279,7 +355,10 @@ export class ChatSummaryService {
       );
   }
 
-  private refusal(error: unknown): HttpException {
+  private refusal(error: unknown, signal: AbortSignal): HttpException {
+    if (signal.aborted) {
+      return new BadGatewayException(new AiUnavailableError().message);
+    }
     if (error instanceof AiDeclinedError) {
       return new UnprocessableEntityException(error.message);
     }
@@ -356,4 +435,13 @@ function cardDetails(card: NonNullable<ChatRow['card']>): CardDetails {
       items: list.items.map((i) => ({ text: i.text, isDone: i.isDone })),
     })),
   };
+}
+
+// At most `max` characters, without splitting a character in two.
+function cutAt(text: string, max: number): string {
+  if (text.length <= max) {
+    return text;
+  }
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
 }
