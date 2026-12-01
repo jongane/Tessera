@@ -112,8 +112,12 @@ describe('AI summaries: regressions (e2e)', () => {
       };
 
     const stream = await streamSummary(app, cara.agent, general.id);
-    expect(await stream.next()).toBe('Partly ');
-    await stream.next().catch(() => null);
+    // Decision 24: the text ends with the declined marker (NUL, "declined").
+    let text = '';
+    for (let p = await stream.next(); p !== null; p = await stream.next()) {
+      text += p;
+    }
+    expect(text).toBe('Partly \u0000declined');
 
     await vi.waitFor(async () => {
       expect(await aiRequests(prisma)).toHaveLength(1);

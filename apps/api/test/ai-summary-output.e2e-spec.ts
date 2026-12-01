@@ -229,6 +229,7 @@ describe('AI summaries: output and switching off (e2e)', () => {
     it.each([
       ['no text at all', [] as string[]],
       ['only empty pieces', ['', '']],
+      ['only whitespace', ['  ', '\n', '\t ']],
     ])(
       'gives 502 "The AI didn’t write anything. Try again." for %s, and logs failed',
       async (_name, chunks) => {

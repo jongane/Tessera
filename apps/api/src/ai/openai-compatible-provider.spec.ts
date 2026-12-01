@@ -130,6 +130,15 @@ describe('OpenAiCompatibleProvider', () => {
     });
   });
 
+  // Decision 27: local models do not think, so max_tokens follows the cap.
+  it('sends max_tokens of ceil(maxOutputChars / 3)', async () => {
+    const local = await provider(answer(['ok']));
+
+    await collect(local.summarise({ ...input, maxOutputChars: 10_000 }));
+
+    expect(server!.seen[0]!.body).toMatchObject({ max_tokens: 3334 });
+  });
+
   // 4
   it('works when AI_BASE_URL ends with a slash', async () => {
     const local = await provider(answer(['ok']), { trailingSlash: true });

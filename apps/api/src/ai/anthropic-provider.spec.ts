@@ -239,6 +239,19 @@ describe('AnthropicProvider', () => {
     });
   });
 
+  // Decision 27: max_tokens also covers adaptive thinking, so it is a fixed
+  // budget, not worked out from the 10,000-character cap (the server cuts the
+  // text at that length itself).
+  it('sends a fixed max_tokens of 16000, whatever the output cap is', async () => {
+    const claude = await provider((_request, response) =>
+      stream(response, ['ok']),
+    );
+
+    await collect(claude.summarise({ ...input, maxOutputChars: 10_000 }));
+
+    expect(server!.seen[0]!.body).toMatchObject({ max_tokens: 16_000 });
+  });
+
   // 3
   it('sends the instructions as the system prompt and the transcript as the message', async () => {
     const claude = await provider((_request, response) =>
