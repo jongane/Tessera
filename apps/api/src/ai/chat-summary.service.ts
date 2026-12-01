@@ -148,7 +148,7 @@ export class ChatSummaryService {
       [Symbol.asyncIterator]();
     let first: IteratorResult<string>;
     try {
-      first = await this.nextText(chunks, run);
+      first = await this.firstText(chunks, run);
     } catch (error) {
       run.end();
       await this.close(requestId, this.outcomeOf(error, signal), 0);
@@ -168,6 +168,25 @@ export class ChatSummaryService {
       return 'STOPPED';
     }
     return error instanceof AiDeclinedError ? 'DECLINED' : 'FAILED';
+  }
+
+  // The first text with something visible in it, with any blank pieces before
+  // it kept. Done when the AI wrote nothing but blanks.
+  private async firstText(
+    chunks: AsyncIterator<string>,
+    run: RunningSummary,
+  ): Promise<IteratorResult<string>> {
+    let lead = '';
+    for (;;) {
+      const next = await this.nextText(chunks, run);
+      if (next.done) {
+        return next;
+      }
+      lead += next.value;
+      if (lead.trim() !== '') {
+        return { done: false, value: lead };
+      }
+    }
   }
 
   // The next piece with text in it (NUL characters and empty pieces dropped),

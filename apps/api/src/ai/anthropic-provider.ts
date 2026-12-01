@@ -6,15 +6,9 @@ import {
   type SummariseInput,
 } from './ai-provider.js';
 
-// Plenty for a summary; the effort is low, so thinking stays short.
+// Thinking shares this budget; the length of the summary itself is kept by
+// the server, which stops at its character cap.
 const MAX_OUTPUT_TOKENS = 16_000;
-
-// About three characters to a token, so the text cannot pass the cap.
-function maxTokens(maxOutputChars: number | undefined): number {
-  return maxOutputChars === undefined
-    ? MAX_OUTPUT_TOKENS
-    : Math.ceil(maxOutputChars / 3);
-}
 
 export interface AnthropicOptions {
   model: string;
@@ -41,7 +35,7 @@ export class AnthropicProvider implements AiProvider {
       const events = await this.client.messages.create(
         {
           model: this.options.model,
-          max_tokens: maxTokens(input.maxOutputChars),
+          max_tokens: MAX_OUTPUT_TOKENS,
           stream: true,
           thinking: { type: 'adaptive' },
           output_config: { effort: 'low' },
