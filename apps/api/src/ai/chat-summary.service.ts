@@ -122,11 +122,7 @@ export class ChatSummaryService {
       this.settings.maxInputChars - instructions.length - (card?.length ?? 0);
     const found = await this.loadMessages(chat.id, request.since, room);
     if (found.messages.length === 0 && found.truncated) {
-      await this.save(
-        where,
-        instructions.length + (card?.length ?? 0),
-        'TOO_LONG',
-      );
+      await this.saveTooLong(where, instructions.length + (card?.length ?? 0));
       throw new PayloadTooLargeException(TOO_LONG);
     }
     if (found.messages.length === 0) {
@@ -137,7 +133,7 @@ export class ChatSummaryService {
       .join('\n');
     const inputChars = instructions.length + transcript.length;
     if (found.truncated || inputChars > this.settings.maxInputChars) {
-      await this.save(where, inputChars, 'TOO_LONG');
+      await this.saveTooLong(where, inputChars);
       throw new PayloadTooLargeException(TOO_LONG);
     }
 
@@ -382,6 +378,16 @@ export class ChatSummaryService {
       // Refused here, after the wait for the lock: nothing is saved or counted.
       await this.requireAiStillOn(where.projectId, tx);
       return (await this.save(where, inputChars, 'FAILED', tx)).id;
+    });
+  }
+
+  // Like reserve(): one person at a time, and refused when AI has been
+  // switched off meanwhile, with no row saved.
+  private saveTooLong(where: Reservation, inputChars: number) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${where.userId}))`;
+      await this.requireAiStillOn(where.projectId, tx);
+      return this.save(where, inputChars, 'TOO_LONG', tx);
     });
   }
 

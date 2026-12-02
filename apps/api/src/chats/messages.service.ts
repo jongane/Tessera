@@ -126,8 +126,6 @@ export class MessagesService {
       const saved = await this.findSentOrNothing(userId, chatId, id);
       if (saved) return { message: saved, created: false };
     }
-    // Only a new summary is refused when AI is off; sending a saved one again
-    // still answers with it.
     try {
       const row = await retryOnCollision(
         () =>
@@ -184,7 +182,9 @@ export class MessagesService {
     const message = await tx.message.create({
       data: { id, chatId, authorId: userId, body, isAiSummary },
     });
-    // Checked after the insert, so a switch-off during the save is seen.
+    // Only a new summary is refused when AI is off; sending a saved one again
+    // is answered by the duplicate-id path. The setting row is read with a
+    // shared lock, kept until commit, so a switch-off waits for this save.
     if (isAiSummary) await this.requireAiOn(tx, chatId);
     await tx.file.updateMany({
       where: { id: { in: fileIds } },
@@ -325,13 +325,13 @@ export class MessagesService {
       where: { id: chatId },
       select: { board: { select: { projectId: true } } },
     });
-    const config = chat
-      ? await db.projectAiConfig.findUnique({
-          where: { projectId: chat.board.projectId },
-          select: { enabled: true },
-        })
-      : null;
-    if (!config?.enabled) throw new ForbiddenException(AI_IS_OFF);
+    const rows = chat
+      ? await db.$queryRaw<{ enabled: boolean }[]>`
+          SELECT enabled FROM project_ai_configs
+          WHERE project_id = ${chat.board.projectId}::uuid
+          FOR SHARE`
+      : [];
+    if (!rows[0]?.enabled) throw new ForbiddenException(AI_IS_OFF);
   }
 
   private async findVisibleChat(userId: string, chatId: string) {

@@ -1,4 +1,5 @@
 import {
+  AiDeclinedError,
   AiLengthLimitError,
   AiUnavailableError,
   type AiProvider,
@@ -48,7 +49,11 @@ export class OpenAiCompatibleProvider implements AiProvider {
       }
       yield* textOf(response.body);
     } catch (error) {
-      if (input.signal?.aborted || error instanceof AiLengthLimitError) {
+      if (
+        input.signal?.aborted ||
+        error instanceof AiLengthLimitError ||
+        error instanceof AiDeclinedError
+      ) {
         throw error;
       }
       throw new AiUnavailableError();
@@ -62,7 +67,7 @@ async function* textOf(
 ): AsyncIterable<string> {
   const decoder = new TextDecoder();
   let buffered = '';
-  const state = { tooLong: false };
+  const state = { tooLong: false, declined: false };
   for await (const part of body) {
     buffered += decoder.decode(part, { stream: true });
     const lines = buffered.split('\n');
@@ -78,12 +83,18 @@ async function* textOf(
   if (last) {
     yield last;
   }
+  if (state.declined) {
+    throw new AiDeclinedError();
+  }
   if (state.tooLong) {
     throw new AiLengthLimitError();
   }
 }
 
-function textInLine(line: string, state: { tooLong: boolean }): string {
+function textInLine(
+  line: string,
+  state: { tooLong: boolean; declined: boolean },
+): string {
   const data = line.trim();
   if (!data.startsWith('data:')) {
     return '';
@@ -104,6 +115,9 @@ function textInLine(line: string, state: { tooLong: boolean }): string {
   }
   if (chunk.choices?.[0]?.finish_reason === 'length') {
     state.tooLong = true;
+  }
+  if (chunk.choices?.[0]?.finish_reason === 'content_filter') {
+    state.declined = true;
   }
   return chunk.choices?.[0]?.delta?.content ?? '';
 }
