@@ -46,6 +46,8 @@ export const NOTHING_WRITTEN = 'The AI didn’t write anything. Try again.';
 export const DECLINED_MARKER = '\u0000declined';
 // The text a summary ends with when the 10,000-character cap stopped it.
 export const CAPPED_MARKER = '\u0000capped';
+// The text a summary ends with when the AI itself hit its length limit.
+export const LIMIT_MARKER = '\u0000limit';
 // A summary always fits a message.
 export const MAX_OUTPUT_CHARS = 10_000;
 
@@ -162,8 +164,13 @@ export class ChatSummaryService {
     try {
       first = await this.firstText(chunks, run);
     } catch (error) {
+      const cut = run.wasCut() && !signal.aborted;
       run.end();
       await this.close(requestId, this.outcomeOf(error, signal), 0);
+      if (cut) {
+        // Switched off before any visible text: the status can still change.
+        throw new ForbiddenException(AI_IS_OFF);
+      }
       if (error instanceof AiLengthLimitError && !signal.aborted) {
         // Cut short before any visible text: the same as an empty answer.
         throw new BadGatewayException(NOTHING_WRITTEN);
@@ -267,7 +274,7 @@ export class ChatSummaryService {
       }
       if (error instanceof AiLengthLimitError && !run.wasCut()) {
         outcome = 'CAPPED';
-        yield CAPPED_MARKER;
+        yield LIMIT_MARKER;
         return;
       }
       if (error instanceof AiDeclinedError && !run.wasCut()) {
@@ -312,8 +319,11 @@ export class ChatSummaryService {
     return chat;
   }
 
-  private async requireAiStillOn(projectId: string): Promise<void> {
-    const config = await this.prisma.projectAiConfig.findUnique({
+  private async requireAiStillOn(
+    projectId: string,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<void> {
+    const config = await db.projectAiConfig.findUnique({
       where: { projectId },
       select: { enabled: true },
     });
@@ -368,6 +378,8 @@ export class ChatSummaryService {
       ) {
         throw this.tooManyRequests();
       }
+      // Refused here, after the wait for the lock: nothing is saved or counted.
+      await this.requireAiStillOn(where.projectId, tx);
       return (await this.save(where, inputChars, 'FAILED', tx)).id;
     });
   }
