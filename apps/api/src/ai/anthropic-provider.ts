@@ -59,7 +59,9 @@ export class AnthropicProvider implements AiProvider {
           refused = true;
         } else if (
           event.type === 'message_delta' &&
-          event.delta.stop_reason === 'max_tokens'
+          (event.delta.stop_reason === 'max_tokens' ||
+            (event.delta.stop_reason as string | null) ===
+              'model_context_window_exceeded')
         ) {
           tooLong = true;
         }

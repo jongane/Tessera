@@ -85,15 +85,23 @@ async function* textOf(
 
 function textInLine(line: string, state: { tooLong: boolean }): string {
   const data = line.trim();
-  if (!data.startsWith('data:') || data === 'data: [DONE]') {
+  if (!data.startsWith('data:')) {
     return '';
   }
-  const chunk = JSON.parse(data.slice(5)) as {
+  const payload = data.slice(5).trim();
+  if (payload === '[DONE]') {
+    return '';
+  }
+  const chunk = JSON.parse(payload) as {
+    error?: unknown;
     choices?: {
       delta?: { content?: string | null };
       finish_reason?: string | null;
     }[];
   };
+  if (chunk.error) {
+    throw new AiUnavailableError();
+  }
   if (chunk.choices?.[0]?.finish_reason === 'length') {
     state.tooLong = true;
   }
