@@ -80,6 +80,7 @@ export function useSendMessage(chatId: string, cardId: string | null) {
     body: string,
     files: FileInfo[] | undefined,
     onSaved: (shown: boolean) => void,
+    aiSummary?: boolean,
   ) =>
     api<Message>(`/chats/${chatId}/messages`, {
       method: 'POST',
@@ -87,6 +88,7 @@ export function useSendMessage(chatId: string, cardId: string | null) {
         id,
         body,
         ...(files && { fileIds: files.map((file) => file.id) }),
+        ...(aiSummary && { aiSummary }),
       } satisfies NewMessageBody,
     }).then((saved) => {
       if (files?.length) reloadCardFiles(queryClient, cardId)

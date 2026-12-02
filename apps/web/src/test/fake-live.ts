@@ -7,7 +7,7 @@ import { sprint } from './fixtures'
 //
 //   export type LiveStatus = 'connected' | 'disconnected'
 //   export interface LiveSignal {
-//     type: 'card' | 'board' | 'chats' | 'message'
+//     type: 'card' | 'board' | 'chats' | 'message' | 'project'
 //     boardId: string
 //     cardId?: string
 //     chatId?: string
@@ -38,7 +38,7 @@ import { sprint } from './fixtures'
 // reconnect: the server forgets rooms when a connection drops).
 
 export interface FakeSignal {
-  type: 'card' | 'board' | 'chats' | 'message'
+  type: 'card' | 'board' | 'chats' | 'message' | 'project'
   boardId?: string
   cardId?: string
   chatId?: string
@@ -180,6 +180,11 @@ class FakeLive {
   }
   messageChanged(chatId: string, messageId: string, boardId = sprint.id) {
     return this.signal({ type: 'message', chatId, messageId, boardId })
+  }
+  // Something about the project changed, such as AI switched on or off (AI
+  // PR A). The server sends it to every board of the project.
+  projectChanged(boardId = sprint.id) {
+    return this.signal({ type: 'project', boardId })
   }
 
   // The connection drops: the server forgets the rooms.

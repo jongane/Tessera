@@ -22,6 +22,11 @@ export const server = setupServer(
   // No card has any files, and files may be 100 MB, unless a test says so
   // (every open card's Files section asks).
   http.get('/api/cards/:cardId/files', () => HttpResponse.json({ files: [] })),
+  // The server has no AI set up (GET /api/server/ai, AI PR A), unless a test
+  // says so with aiServer() from fake-ai.ts. Every project page asks.
+  http.get('/api/server/ai', () =>
+    HttpResponse.json({ available: false, provider: null }),
+  ),
   http.get('/api/server/settings', () =>
     HttpResponse.json({
       signUpOpen: true,

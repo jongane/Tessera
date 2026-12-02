@@ -7,7 +7,7 @@ import { io } from 'socket.io-client'
 export type LiveStatus = 'connected' | 'disconnected'
 
 export interface LiveSignal {
-  type: 'card' | 'board' | 'chats' | 'message'
+  type: 'card' | 'board' | 'chats' | 'message' | 'project'
   boardId: string
   cardId?: string
   chatId?: string

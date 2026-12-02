@@ -20,6 +20,13 @@ export interface ServerSettings {
   fileSizeLimitBytes: number;
 }
 
+// GET /api/server/ai: whether the server admin has set up AI, and which
+// provider it is (never the key or the address).
+export interface ServerAi {
+  available: boolean;
+  provider: 'Claude (Anthropic)' | 'Local model' | null;
+}
+
 // A file on a card or a message, or a pending file in a chat (docs/api.md,
 // "Files"). POST /api/cards/:cardId/files and POST /api/chats/:chatId/files
 // answer with one; GET /api/cards/:cardId/files with a list.
@@ -54,6 +61,8 @@ export interface Project {
   timeZone: string;
   // Set by project admins (docs/card-features.md, section 7).
   relationColours: RelationColours;
+  // Off for every project until a project admin turns it on.
+  aiEnabled: boolean;
   createdAt: string;
 }
 
@@ -260,6 +269,8 @@ export interface Message {
   deletedAt: string | null;
   author: MessagePerson | null;
   deletedBy: MessagePerson | null;
+  // True for a message posted from an AI summary.
+  isAiSummary: boolean;
   // In upload order; empty once the message is deleted.
   files: FileInfo[];
 }

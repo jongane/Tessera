@@ -22,7 +22,7 @@ import { startTestApp, testPassword } from './test-app.js';
 export const LIVE_HEADER = 'X-Live-Connection';
 
 export interface LiveSignal {
-  type: 'card' | 'board' | 'chats' | 'message';
+  type: 'card' | 'board' | 'chats' | 'message' | 'project';
   boardId: string;
   cardId?: string;
   chatId?: string;
@@ -31,8 +31,10 @@ export interface LiveSignal {
 }
 
 // The whole API, listening on a free port (Socket.IO needs a real server).
-export async function startLiveApp() {
-  const started = await startTestApp();
+export async function startLiveApp(
+  options: Parameters<typeof startTestApp>[0] = {},
+) {
+  const started = await startTestApp(options);
   await started.app.listen(0);
   return started;
 }

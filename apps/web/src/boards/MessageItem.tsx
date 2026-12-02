@@ -108,6 +108,11 @@ export function MessageItem({
           <span className="font-semibold">
             {message.author?.displayName ?? DELETED_AUTHOR_NAME}
           </span>
+          {message.isAiSummary && (
+            <span className="rounded-md bg-subtle px-1.5 py-0.5 text-xs font-semibold text-muted">
+              AI summary
+            </span>
+          )}
           <When createdAt={message.createdAt} now={now} />
         </div>
       ) : (

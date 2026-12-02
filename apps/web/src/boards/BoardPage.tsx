@@ -213,7 +213,7 @@ function BoardScreen({ project, view }: { project: Project; view: BoardView }) {
                   <ChatPanel
                     key={openChat.id}
                     chat={openChat}
-                    projectId={project.id}
+                    project={project}
                     outbox={outbox}
                     cardPart={
                       <ChatCard

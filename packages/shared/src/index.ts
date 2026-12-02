@@ -2,6 +2,7 @@
 // produce. The API checks requests with them, and the web app checks forms
 // with the same rules, so both give the same answer.
 export * from './activity.js';
+export * from './ai.js';
 export * from './auth.js';
 export * from './boards.js';
 export * from './card-values.js';

@@ -15,6 +15,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { boardsVisibleTo } from '../boards/board-access.js';
 import { retryOnCollision } from '../common/retry-on-collision.js';
 import { inUploadOrder, toFileInfo, withUploader } from '../files/file-view.js';
+import { AI_IS_OFF } from '../ai/chat-summary.service.js';
 import { FilesService } from '../files/files.service.js';
 
 export const PAGE_SIZE = 50;
@@ -118,6 +119,7 @@ export class MessagesService {
     body: string,
     id?: string,
     fileIds: string[] = [],
+    isAiSummary = false,
   ): Promise<{ message: MessageView; created: boolean }> {
     await this.findVisibleChat(userId, chatId);
     if (id !== undefined) {
@@ -128,7 +130,15 @@ export class MessagesService {
       const row = await retryOnCollision(
         () =>
           this.prisma.$transaction((tx) =>
-            this.saveWithFiles(tx, userId, chatId, body, id, fileIds),
+            this.saveWithFiles(
+              tx,
+              userId,
+              chatId,
+              body,
+              id,
+              fileIds,
+              isAiSummary,
+            ),
           ),
         collision,
       );
@@ -158,6 +168,7 @@ export class MessagesService {
     body: string,
     id: string | undefined,
     fileIds: string[],
+    isAiSummary: boolean,
   ): Promise<MessageRow> {
     // Locked, so a file cannot be sent twice or swept while it is sent.
     const locked = await tx.$queryRaw<{ id: string }[]>`
@@ -169,8 +180,12 @@ export class MessagesService {
       throw new BadRequestException(A_FILE_IS_GONE);
     }
     const message = await tx.message.create({
-      data: { id, chatId, authorId: userId, body },
+      data: { id, chatId, authorId: userId, body, isAiSummary },
     });
+    // Only a new summary is refused when AI is off; sending a saved one again
+    // is answered by the duplicate-id path. The setting row is read with a
+    // shared lock, kept until commit, so a switch-off waits for this save.
+    if (isAiSummary) await this.requireAiOn(tx, chatId);
     await tx.file.updateMany({
       where: { id: { in: fileIds } },
       data: { messageId: message.id, pendingChatId: null },
@@ -239,7 +254,7 @@ export class MessagesService {
           if (body === '') await refuseBlankWithoutFiles(tx, message.id);
           await tx.message.update({
             where: { id: message.id },
-            data: { body, editedAt: new Date() },
+            data: { body, editedAt: new Date(), isAiSummary: false },
           });
         }),
       collision,
@@ -299,6 +314,24 @@ export class MessagesService {
       data: { deletedAt: new Date(), deletedById: userId },
     });
     return files.map((file) => file.storageKey);
+  }
+
+  // The "AI summary" tag is only given while AI is on for the project.
+  private async requireAiOn(
+    db: Prisma.TransactionClient,
+    chatId: string,
+  ): Promise<void> {
+    const chat = await db.chat.findUnique({
+      where: { id: chatId },
+      select: { board: { select: { projectId: true } } },
+    });
+    const rows = chat
+      ? await db.$queryRaw<{ enabled: boolean }[]>`
+          SELECT enabled FROM project_ai_configs
+          WHERE project_id = ${chat.board.projectId}::uuid
+          FOR SHARE`
+      : [];
+    if (!rows[0]?.enabled) throw new ForbiddenException(AI_IS_OFF);
   }
 
   private async findVisibleChat(userId: string, chatId: string) {

@@ -80,6 +80,7 @@ describe('Messages table (database)', () => {
         'edited_at',
         'deleted_at',
         'deleted_by_id',
+        'is_ai_summary',
       ].sort(),
     );
   });

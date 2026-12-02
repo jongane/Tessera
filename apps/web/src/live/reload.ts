@@ -86,6 +86,10 @@ export function reloadForSignal(
     case 'chats':
       void queryClient.invalidateQueries({ queryKey: chatsKey(boardId) })
       return
+    case 'project':
+      // Something about the project changed (AI switched on or off).
+      void queryClient.invalidateQueries({ queryKey: ['projects'] })
+      return
     case 'message':
       if (signal.chatId && signal.messageId) {
         void reloadMessage(queryClient, signal.chatId, signal.messageId)

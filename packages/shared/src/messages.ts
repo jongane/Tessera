@@ -347,6 +347,8 @@ export const newMessageSchema = z
         message: 'Each file can be attached only once',
       })
       .optional(),
+    // True when the text is an AI summary posted to the chat.
+    aiSummary: z.boolean().optional(),
   })
   .superRefine((message, context) => {
     if (message.body === '' && !message.fileIds?.length) {

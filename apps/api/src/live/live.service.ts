@@ -10,6 +10,7 @@ import {
   chatsSignal,
   type LiveSignal,
   messageSignal,
+  projectSignal,
 } from './live-signal.js';
 
 export interface CardTarget {
@@ -229,6 +230,17 @@ export class LiveService implements OnModuleDestroy {
 
   sendChats(by: string | null, boardId: string): void {
     this.emit(chatsSignal(boardId, by));
+  }
+
+  // Every board of the project hears of a change to the project itself.
+  async sendProject(by: string | null, projectId: string): Promise<void> {
+    const boards = await this.prisma.board.findMany({
+      where: { projectId },
+      select: { id: true },
+    });
+    for (const { id } of boards) {
+      this.emit(projectSignal(id, by));
+    }
   }
 
   sendMessage(

@@ -93,5 +93,23 @@ _Avoid_: User (when project membership is meant), collaborator
 A member who can manage the project's settings and members.
 
 **Server admin**:
-A person who manages the whole Tessera server, such as switching sign-up on or off.
+A person who manages the whole Tessera server, such as switching sign-up on or off, and setting up AI (which provider, model and key) in the server's environment settings.
 _Avoid_: Super user, owner
+
+## AI
+
+**AI provider**:
+The service that writes AI text: Claude (Anthropic), or any OpenAI-compatible service, which includes locally hosted models. The server admin picks it once for the whole server; project admins only switch AI on or off. Screens call a local one "Local model".
+_Avoid_: AI engine, AI backend
+
+**AI summary**:
+A short summary of a chat that the AI writes when a member presses Summarise. Only the person who asked sees it, and it is not saved, until they post it to the chat as their own message, which then shows an "AI summary" tag next to their name. The tag can only be given while AI is on for the project, and editing the message removes it. A summary is kept short and never longer than 10,000 characters. (Agreed 2026-11-29 and 2026-12-02.)
+_Avoid_: Digest, recap, bot message
+
+**Focus on**:
+Optional words (such as "invoice, deadline") typed in the Summarise dialog. The summary then covers only the parts of the chat about those words. (Agreed 2026-11-29.)
+_Avoid_: Filter, keywords, topic
+
+**AI request**:
+One use of the AI by a person, such as one summary. Each one is written to the audit log (who, when, where, sizes and outcome, never the text). A person may make 30 an hour unless the server admin changes it. A request that was too long to send also counts.
+_Avoid_: AI call, AI query

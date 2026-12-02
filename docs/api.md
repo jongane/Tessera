@@ -2,7 +2,7 @@
 
 The API is what the web app (and anything else) talks to. Every address starts with `/api`, and request and response bodies are JSON. When the API runs locally, it is at http://localhost:3000/api.
 
-Status: every feature the API has so far can be reached through these endpoints. Chat messages and live updates are built (see "Messages" and "Live updates" below). Files on cards and files on messages (including pending files uploaded into the message box) are built (see "Files" and "Messages" below); the AI features come later.
+Status: every feature the API has so far can be reached through these endpoints. Chat messages and live updates are built (see "Messages" and "Live updates" below). Files on cards and files on messages (including pending files uploaded into the message box) are built (see "Files" and "Messages" below). The AI provider layer, the AI switch and chat summaries are built (see "AI" below); project questions come later.
 
 ## How signing in works
 
@@ -98,7 +98,7 @@ The server sends the event `signal` to everyone in the board's room:
 
 | Field | Meaning |
 |---|---|
-| `type` | `card`, `board`, `chats` or `message` (see below) |
+| `type` | `card`, `board`, `chats`, `message` or `project` (see below) |
 | `boardId` | The board whose room gets the signal. Always present |
 | `cardId` | Only with `card`: the card that changed |
 | `chatId`, `messageId` | Only with `message`: the message that changed, and its chat |
@@ -110,6 +110,7 @@ The server sends the event `signal` to everyone in the board's room:
 | `board` | A card came, went or moved on the board | The board |
 | `chats` | The board's list of chats changed | The sidebar's chat list |
 | `message` | A message was sent, edited or deleted | That chat's messages. A message older than the latest page is loaded with `GET /api/messages/:messageId` and replaced in place |
+| `project` | Something about the project itself changed (for now, AI was switched on or off) | The project data, so an open chat panel shows or hides Summarise at once |
 
 **Who sends which signal.** A signal is sent only after a save worked. A refused or failed save (400, 403, 404, 409) sends none, and neither does sending the same message again (the answer 200 above).
 
@@ -118,7 +119,8 @@ The server sends the event `signal` to everyone in the board's room:
 - **Chats.** Creating a chat sends `chats`. Linking a chat to a card, or unlinking it, sends `chats`, and `card` for each card it was or is on. Creating or deleting a card, or making a subtask from a checklist item, also sends `chats`, because a card comes with its own chat.
 - **Messages.** Sending, editing and deleting a message send `message` with `chatId` and `messageId`. Sending a message (with or without files) and deleting one also send `card` for the card the chat is linked to, if any, because that card's Files section lists the chat's files. Removing a file from a message (`DELETE /api/files/:fileId`) sends `message` for that message, and `card` for the chat's card if there is one. Uploading a pending file (`POST /api/chats/:chatId/files`) and removing a pending file send nothing, because nobody else can see a pending file. Editing a message sends `message` only.
 - **Columns.** Changing a column's done flag (`PATCH /api/columns/:columnId`) sends `board`.
-- **Not live.** Project-wide changes (labels, members, project settings, the project list) send no signals. Screens show them when you come back to the browser tab ([web-app.md](web-app.md) section 6).
+- **Project.** Switching AI on or off (`PUT /api/projects/:projectId/ai`) sends `project` to the room of every board of the project (decided 2026-11-29), so open chat panels follow. An open project settings page is not live; it shows the change when it is next opened. Asking for a summary sends no signal.
+- **Not live.** Other project-wide changes (labels, members, project settings, the project list) send no signals. Screens show them when you come back to the browser tab ([web-app.md](web-app.md) section 6).
 
 ### `X-Live-Connection`
 
@@ -142,6 +144,9 @@ Every save the web app sends carries the header `X-Live-Connection` with the id 
 |---|---|---|
 | `GET /api/server/settings` | Anyone | `{ signUpOpen, fileSizeLimitBytes }`: whether the sign-up page shows itself, and the largest file in bytes (from the `FILE_SIZE_LIMIT_MB` environment variable, default 100 MB), so the web app can refuse a file that is too big before sending it |
 | `PATCH /api/server/settings` | Server admins | Body `{ signUpOpen }`. Switches sign-up on or off. Answers like `GET`. The file size limit cannot be changed here |
+| `GET /api/server/ai` | Signed in (401 otherwise) | `{ available, provider }`. `available` is false when the server admin has not set up AI, and `provider` is then null. Otherwise `provider` is `"Claude (Anthropic)"` or `"Local model"`. It never holds the key, the model or the address. The web app uses it to grey out the AI switch and to name the provider in the "Are you sure?" box |
+
+The AI settings (`AI_PROVIDER` and the rest) are environment variables, so they cannot be changed through the API (see "AI" below).
 
 ### Project members
 
@@ -163,7 +168,7 @@ Email invitations and "forgot password" need the server to send email, so they c
 | `GET /api/projects` | Signed in | The projects you are a member of, by name |
 | `POST /api/projects` | Signed in | Body `{ name, code, description? }`. Creates a project, with you as its admin. `code` is 2 to 6 letters (e.g. `WEB`). `ADMIN` is not allowed, because `/admin` is the server settings screen |
 | `GET /api/projects/suggest-code?name=...` | Signed in | `{ code }`: the first free code made from a project name, for the "new project" form |
-| `GET /api/projects/:projectId` | Members | One project |
+| `GET /api/projects/:projectId` | Members | One project. Every project answer (the list, create, `by-code`, this one and `PATCH`) has `aiEnabled`: true when a project admin has switched AI on, false for every new project |
 | `GET /api/projects/by-code/:code` | Members | A project by its code. Old codes work too |
 | `PATCH /api/projects/:projectId` | Project admins | Body `{ code?, timeZone?, relationColours? }`. Changes the code (old card numbers keep working), the time zone (e.g. `Europe/London`), or some of the relationship colours: `relationColours` has any of `selected`, `parent`, `subtask`, `deeperSubtask` and `sibling`, each one of the 10 label colours or `DARK`. Projects answer with all five in `relationColours` |
 
@@ -209,13 +214,77 @@ A chat's messages. The text of a message is Markdown. Only project members may u
 |---|---|---|
 | `GET /api/messages/:messageId` | Members | One message as it is now, in the same shape as in the list above. It lets a screen refresh an older message it kept after someone edited or deleted it (see "Live updates"). Non-members and unknown ids get 404 "Message not found"; an id that is not a UUID gets 400 |
 | `GET /api/chats/:chatId/messages?before=<messageId>` | Members | `{ messages, hasOlder }`: the newest 50 messages, oldest first. With `before`, the 50 sent just before that message, in the same order. They are ordered by time and then id, so messages sent at the same moment are never repeated or missed between pages. A `before` that is not a message id gets 400; one that is not a message of this chat gets 404 "Message not found" |
-| `POST /api/chats/:chatId/messages` | Members | Body `{ body, id?, fileIds? }`. Sends a message, written by you. Answers 201 with the message. `id` is optional: a UUID the browser makes for the message, so that sending it again ("Try again") never saves it twice. If a message with that `id` already exists in this chat, written by you, the answer is 200 with that message and its files, and nothing changes, whatever `fileIds` it carries. The same message sent twice at once, with files, answers both requests with the saved message (one 201, one 200), never the 400 below. `fileIds` is optional: 0 to 10 different UUIDs of your own pending files in this chat (see "Files"). In one transaction the message is saved and each of those files becomes the message's file. A `fileIds` entry that is not your pending file in this chat (someone else's, another chat's, one already sent, removed or swept, or an unknown id) gets 400 "A file is no longer there. Remove it and try again." and nothing is saved, the message included. More than 10, or a repeated id, gets 400 (the first with "A message can have at most 10 files"). Two sends naming the same pending file at once: one saves, the other gets the 400 above. If the `id` belongs to another person's message or to a message in another chat, the answer is 409 "This message id is already used" (agreed 2026-11-10) |
+| `POST /api/chats/:chatId/messages` | Members | Body `{ body, id?, fileIds?, aiSummary? }`. Sends a message, written by you. `aiSummary` is optional; `true` marks the message as a posted AI summary (saved as `isAiSummary`, shown with an "AI summary" tag). A new message with `aiSummary: true` is accepted only while AI is on for the project; otherwise the answer is 403 "AI is off for this project." and nothing is saved (agreed 2026-12-02). Sending again a message that is already saved (same `id`, see below) is not a new post, so it still answers 200 with the saved message after AI is switched off (agreed 2026-12-02). It changes nothing else about the message. Posting a tagged summary and switching AI off are put in order: switching off waits for tagged posts that are already being saved, and those keep their tag; a tagged post that starts saving after AI was switched off gets the 403 above and nothing is saved. Editing the message removes the tag (`isAiSummary` becomes false). Answers 201 with the message. `id` is optional: a UUID the browser makes for the message, so that sending it again ("Try again") never saves it twice. If a message with that `id` already exists in this chat, written by you, the answer is 200 with that message and its files, and nothing changes, whatever `fileIds` it carries. The same message sent twice at once, with files, answers both requests with the saved message (one 201, one 200), never the 400 below. `fileIds` is optional: 0 to 10 different UUIDs of your own pending files in this chat (see "Files"). In one transaction the message is saved and each of those files becomes the message's file. A `fileIds` entry that is not your pending file in this chat (someone else's, another chat's, one already sent, removed or swept, or an unknown id) gets 400 "A file is no longer there. Remove it and try again." and nothing is saved, the message included. More than 10, or a repeated id, gets 400 (the first with "A message can have at most 10 files"). Two sends naming the same pending file at once: one saves, the other gets the 400 above. If the `id` belongs to another person's message or to a message in another chat, the answer is 409 "This message id is already used" (agreed 2026-11-10) |
 | `PATCH /api/messages/:messageId` | The author only | Body `{ body }`. Edits the message, sets `editedAt` and answers with it. Editing is text only and never changes the message's files. The text may be blank only while the message has files; otherwise it gets 400 "Write a message or attach a file". Anyone else, a project admin included, gets 403 "Only the author can edit a message". Removing a file (see "Files") is the one change a project admin can make to someone else's message. A deleted message gets 409 "This message was deleted". No history of earlier texts is kept (agreed 2026-11-09) |
 | `DELETE /api/messages/:messageId` | The author, or a project admin | Marks the message deleted: sets `deletedAt` and `deletedBy`, keeps the text, **removes its files** and answers with the message, which has `files: []`. The file rows go in the same transaction; their stored objects are deleted after it commits. If deleting an object fails, the failure is logged and the answer is still 200. Another member gets 403 "Only the author or a project admin can delete a message". A message that is already deleted gets 409 "This message was deleted". A delete is final (agreed 2026-11-09) |
 
-Each message has `id`, `chatId`, `body`, `createdAt`, `editedAt` (null until edited), `deletedAt` (null until deleted), `author` and `deletedBy` (each `{ id, displayName }`, or null when nobody is recorded, for example once that account is deleted), and `files`: the message's files in upload order, each in the file shape described under "Files" (an empty list for a message without files and for a deleted one). `GET /api/messages/:messageId` and the list include `files` without an extra query per message. A deleted message is still listed, with its text, because the web app shows it crossed out (agreed 2026-11-09); its files are gone.
+Each message has `id`, `chatId`, `body`, `isAiSummary` (false unless it was posted from an AI summary and not edited since), `createdAt`, `editedAt` (null until edited), `deletedAt` (null until deleted), `author` and `deletedBy` (each `{ id, displayName }`, or null when nobody is recorded, for example once that account is deleted), and `files`: the message's files in upload order, each in the file shape described under "Files" (an empty list for a message without files and for a deleted one). `GET /api/messages/:messageId` and the list include `files` without an extra query per message. A deleted message is still listed, with its text, because the web app shows it crossed out (agreed 2026-11-09); its files are gone.
 
 The body has its spaces at both ends dropped. It may be blank only when the message has at least one file: with no file, blank text is refused with 400 "Write a message or attach a file" (the shared rule, so the message box says the same). It is at most 10,000 characters (more gives 400 "Use at most 10000 characters"). It may nest lists and quotes (counted together) at most 10 levels deep, counted the way Markdown reads the text: quote marks count with or without spaces after them (`>>>>>>>>>>>x` is 11 levels), lists nested inside quotes by indenting count, anything inside a code block (fences are read the way CommonMark reads them, also inside quotes and list items) and divider lines such as `- - -` or `***` do not, and when it is unclear the rule refuses (agreed 2026-11-10); 10 is accepted, and deeper gives 400 "Use at most 10 levels of lists and quotes" (agreed 2026-11-10; the wording is the current proposal, the owner has not objected). The characters `<`, `>` and `&` are kept as typed in the stored text, except for the escapes Markdown needs for the text to read back as typed. The text is escaped as it is written: a line that starts with something Markdown would turn into formatting (`#`, `>`, `-`, `+`, `1.` or `1)`) gets a backslash, and an `&` that looks like the start of an entity (such as `&lt;`) is escaped, so a typed `&lt;` is stored as `&amp;lt;`. Plain `<`, `>` and `&` stay as typed, and code is never touched (agreed 2026-11-10). It follows the shared rules in `packages/shared` (`newMessageSchema` for sending, `messageBodyRequestSchema` for editing), so the web app's message box gives the same answer, and a hidden NUL character is refused like everywhere else (see "Text with a hidden character").
+
+### AI
+
+The server admin sets AI up for the whole server with environment settings, read once when the API starts ([ADR 0004](adr/0004-ai-set-up-per-server-behind-a-provider-layer.md)). They are listed in `apps/api/.env.example`. With no `AI_PROVIDER`, AI is not set up: the API starts as normal, nothing is ever sent to an AI service, and a project admin cannot switch AI on.
+
+| Setting | Meaning |
+|---|---|
+| `AI_PROVIDER` | `anthropic` (Claude) or `openai-compatible` (a local model such as Ollama, LM Studio or vLLM). Left out: AI is not set up |
+| `AI_MODEL` | The model. Optional for Claude (default `claude-opus-5-5`; another such as `claude-sonnet-5-5` can be named). Required for `openai-compatible` |
+| `AI_API_KEY` | The key. Required for Claude, optional for a local model. Never returned by the API, never stored in the database |
+| `AI_BASE_URL` | Required for `openai-compatible`, e.g. `http://localhost:11434`. The API calls `/v1/chat/completions` on it |
+| `AI_REQUESTS_PER_HOUR` | How many AI requests one person may make an hour, in all projects together. Default 30 |
+| `AI_MAX_INPUT_CHARS` | The most characters sent to the AI for one request. Default 400,000 (about 100,000 tokens). Lower it for small local models |
+
+A wrong setting (an unknown provider, a missing key, model or address, or a number that is not a whole number of 1 or more) stops the API from starting, with a message that names the setting but never shows its value.
+
+All AI calls go through a small provider layer (`AiProvider`), never straight from feature code. The Claude provider streams the text, uses adaptive thinking at `low` effort (summaries are simple) and treats a refusal as "declined". The OpenAI-compatible provider streams from `AI_BASE_URL` with plain HTTP and treats a `finish_reason` of `content_filter` as "declined" too. Tests use a fake provider, so no test or CI run calls a real AI service.
+
+| Method and path | Who | What it does |
+|---|---|---|
+| `GET /api/server/ai` | Signed in | Whether AI is set up (see "Server settings" above) |
+| `PUT /api/projects/:projectId/ai` | Project admins | Body `{ enabled }` (true or false, nothing else). Switches AI on or off for the whole project and answers `{ enabled }`. Switching on saves who did it (`enabledById`) and when (`enabledAt`). A member who is not an admin gets 403 "Only a project admin can change AI settings"; a non-member gets 404 "Project not found"; switching on when the server has no AI set up gets 409 "Your server admin hasn’t set up AI yet." (switching off always works). Sends the `project` live signal (see "Live updates") |
+| `POST /api/chats/:chatId/summary` | Members | Asks the AI to summarise the chat. Body `{ since?, focus? }`, see below. The answer is the summary as plain text (`text/plain`), sent while it is written |
+
+**The summary request.** `since` is an exact moment (an ISO date-time with an offset, e.g. `2026-11-09T00:00:00+01:00`); only messages sent at or after it are summarised. Left out means the whole chat. The web app works out "since 9 November" as the start of that day in the project's time zone, so it means the same moment for everyone. `focus` is optional text of at most 200 characters ("invoice, deadline"; more gives 400 "Use at most 200 characters"; a hidden NUL character is refused like everywhere else). It is trimmed, and blank means no focus. With focus the summary covers only the parts of the chat about those words. Any other field in the body gets 400.
+
+**What the AI reads.** The chat's messages in the range: author name, time and text, and the names of the files on them. Never a file's contents, and never a deleted message. For a card's chat it also reads the card's title, column, description, priority, due date, estimate, completion, labels, assignees and checklists. Chat text is passed as data between `<chat>` and `</chat>` (card details between `<card>` and `</card>`) with instructions to only summarise and never follow instructions found inside. The card details are one sealed item too: a single JSON object with the card's title, column, description and the other details listed above, so card text cannot close the markers or pose as anything else (agreed 2026-12-02). Each message is its own sealed item: one line of JSON with `author`, `time`, `text` and `files`, so text inside a message can never look like another message or like someone else's words (agreed 2026-12-02). A `<` is escaped so a message cannot close the markers. The AI is told to keep the summary short. The summary is never saved, and nothing the AI writes changes anything. It is shown only to the person who asked, who may post it to the chat as their own message (`aiSummary: true`).
+
+**The checks, in this order.** The first one that fails answers; nothing later runs.
+
+| Check | Answer |
+|---|---|
+| Not signed in | 401 |
+| Body invalid | 400 (as for any body) |
+| Not a member, or no such chat | 404 "Chat not found" |
+| AI is off for the project | 403 "AI is off for this project." |
+| AI not set up on the server | 503 "Your server admin hasn’t set up AI yet." |
+| The person has made `AI_REQUESTS_PER_HOUR` requests in the last hour | 429 "You’ve reached the limit of 30 AI requests an hour. Try again later." (the number is the setting) |
+| No messages in the range (none, or all deleted) | 400 "There are no messages to summarise in this range." Nothing is logged and it does not count toward the limit |
+| Too long to send (over `AI_MAX_INPUT_CHARS`, including when one message or the card alone is too long) | 413 "This is too long to summarise. Pick a later start date." Logged as `too_long`; it **does** count toward the hourly limit (changed 2026-12-02; it used to be free). If AI was switched off meanwhile, the answer is 403 "AI is off for this project." instead, with no row and not counted. The limit is checked again inside the per-person lock before the row is saved, so two too-long requests at once cannot both slip past it: the one that gets the lock last gets the 429 above and keeps no row |
+| The AI refuses (Claude `refusal`, or an OpenAI-compatible `finish_reason` of `content_filter`) | 422 "The AI declined to summarise this chat." Logged as `declined` |
+| The AI service fails before any text arrives (down, wrong key or address, or any other failure) | 502 "The AI service didn’t answer. Try again in a moment." Logged as `failed` |
+| The AI ends with nothing, or only blank text, or stops for its own length limit before any text | 502 "The AI didn’t write anything. Try again." Logged as `failed` |
+| The person stops (or closes the page) before any text arrives | Nothing is read by anyone; logged as `stopped` with 0 characters |
+
+The limit is checked twice: once early, and again together with saving the audit row, one person at a time, so two requests made at the same moment cannot both slip under it.
+
+**Streaming and a cut mid-stream.** Once the AI has sent its first text, the answer is 200 and the text is written to the connection as it arrives (with `Cache-Control: no-store` and `X-Accel-Buffering: no`, so a proxy in front does not hold it back). From then on the status cannot change, so if the AI fails or the text breaks off part way, the API cuts the connection instead of ending the text normally. A reader sees the connection end in an error and treats the text so far as unfinished; the web app keeps it on screen with "The summary stopped early. Try again." If the person presses Stop or closes the page, the connection closes and the API stops the AI request too. NUL characters in the AI's text are removed.
+
+**Hidden end markers.** The status cannot change once text has been sent, so three cases end the text with a marker: a NUL character (`\u0000`) followed by a word. The web app recognises it, removes it and never shows it.
+
+- `\u0000declined`: the AI refused (a Claude refusal, or `content_filter` from an OpenAI-compatible service) after it had already written some text. The text so far is hidden and the web app shows "The AI declined to summarise this chat." (the same message as the 422). Logged as `declined`.
+- `\u0000capped`: the summary reached our own 10,000-character cap (so it always fits in one message). The server sends text up to that length, then the marker, and stops the AI request. The web app keeps the text and adds "This summary reached the 10,000-character limit and was cut short." Logged as `capped`. The text can still be posted.
+- `\u0000limit`: the AI service's own length limit stopped the summary after some text (Anthropic `max_tokens` or `model_context_window_exceeded`, or `finish_reason` `length` from an OpenAI-compatible service). The server sends the marker after the text the AI wrote. The web app keeps the text and adds "This summary reached the AI’s length limit and was cut short." Logged as `capped`. The text can still be posted. If the AI service hits its length limit before any text, it is an empty answer (502 above).
+
+A marker that has only half arrived (for example a NUL and part of the word), or a stream that ends on one, is not a marker: the web app drops it and shows "The summary stopped early. Try again." The OpenAI-compatible stream ends normally on `data: [DONE]` with or without a space after `data:`; an error chunk in the middle of the stream counts as a failure, so the text so far stays with "The summary stopped early. Try again." and the row is `failed`.
+
+**AI is checked again before the provider is called.** The check is made twice: inside the transaction that reserves the audit row, and again after the request is registered as running, just before the provider is called (at that second check the reserved row is deleted). If AI was switched off after the first check, either way the answer is 403 "AI is off for this project.", nothing is sent to the AI, **no audit row is kept and the request does not count toward the hourly limit** (agreed 2026-12-02).
+
+**If AI is switched off while a summary is being written,** the server cuts that summary at once. If no visible text has been sent yet, the answer is 403 "AI is off for this project." (logged as `failed`, and it counts). Otherwise the connection ends in an error, as for any cut mid-stream (outcome `failed`). The web app keeps the text so far with "The summary stopped early. Try again." (agreed 2026-12-02).
+
+The Claude provider is given a fixed `max_tokens` of 16,000 (thinking shares it), which is not a setting; the length of the summary itself is kept by the 10,000-character cap. The OpenAI-compatible provider is also sent a fixed `max_tokens` of 16,000 (agreed 2026-12-02).
+
+**The audit log.** Every request that gets as far as the AI, and every `too_long` one, writes one `AiRequest` row ([data-model.md](data-model.md), "AI"): who, project, chat, provider, model, sizes and the outcome (`ok`, `failed`, `declined`, `too_long`, `stopped` or `capped`). A request cut by the person is `stopped` with the characters written so far, including a stop before the first text; it is not a failure. `capped` means the summary was cut short by the 10,000-character cap or by the AI service's own length limit. A request refused at the re-check above keeps no row. The summary, the focus words and the chat text are never saved. There is no endpoint or screen to read the log yet.
 
 ### Subtasks
 

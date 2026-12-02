@@ -14,7 +14,7 @@ Tessera links them: **every piece of work has a conversation, and every conversa
 - Creating a chat offers to create a card for it. Either side can also be added later.
 - Every board has one general chat that is not tied to a card.
 - Files attach to the card or message they belong to, so you find them by context.
-- An optional AI assistant can summarise chats and answer questions about a project. It is **off by default**, only a project admin can turn it on, and it proposes changes for a person to approve.
+- An optional AI assistant can summarise chats and answer questions about a project. It is **off by default**, only a project admin can turn it on, and it proposes changes for a person to approve. The server admin sets it up once for the whole server (Claude, or a locally hosted model), so no key is ever typed into the web app. Chat summaries are built; answering questions about a project comes next.
 
 Read [PROJECT.md](PROJECT.md) for the full vision, the first-version scope and the open questions. The draft data model is in [docs/data-model.md](docs/data-model.md), the web app design in [docs/web-app.md](docs/web-app.md), the words we use in [CONTEXT.md](CONTEXT.md), and what is built and what comes next in [docs/roadmap.md](docs/roadmap.md).
 
@@ -61,6 +61,16 @@ npm run db:migrate -w apps/api
 ```
 
 `docker compose up -d` starts PostgreSQL and SeaweedFS in the background. `docker compose down` stops them and keeps your data (`docker compose down -v` deletes it, files included). The API needs the storage settings in `apps/api/.env` (the copied `.env.example` already has the local ones) and refuses to start without them. The largest file is 100 MB unless you set `FILE_SIZE_LIMIT_MB` in that file.
+
+**After pulling changes that add a database migration**, run `npm install` (it also rebuilds the shared rules and regenerates the database client), then `npm run db:migrate -w apps/api`. If you only need the client regenerated, `npx prisma generate` (from `apps/api`) does it. Without this the API may not build or start.
+
+**AI is optional.** Leave the `AI_*` settings in `apps/api/.env` out and AI is not set up: nothing is sent anywhere, and the AI switch in project settings stays greyed out. To set it up, copy the `AI_*` lines from `apps/api/.env.example` and fill them in, then restart the API:
+
+- Claude: `AI_PROVIDER="anthropic"` and `AI_API_KEY` (the model defaults to `claude-opus-5-5`; `AI_MODEL` names another).
+- A local model (Ollama, LM Studio, vLLM or another OpenAI-compatible service): `AI_PROVIDER="openai-compatible"`, `AI_BASE_URL` (for example `http://localhost:11434`) and `AI_MODEL`.
+- `AI_REQUESTS_PER_HOUR` (default 30 for each person) and `AI_MAX_INPUT_CHARS` (default 400000; lower it for small local models) are optional.
+
+A wrong setting stops the API from starting and names it. After that, a project admin switches AI on in the project's settings. Details: [docs/api.md](docs/api.md) ("AI") and [ADR 0004](docs/adr/0004-ai-set-up-per-server-behind-a-provider-layer.md).
 
 Then start each app in its own terminal:
 

@@ -62,7 +62,7 @@ function section(name: string) {
 beforeEach(() => localStorage.clear())
 
 describe('Project settings', () => {
-  it('shows the five sections, with no accessibility problems', async () => {
+  it('shows the six sections, with no accessibility problems', async () => {
     settingsApi()
     const { container } = renderApp('/WEB/settings')
 
@@ -76,6 +76,8 @@ describe('Project settings', () => {
       'Project code',
       'Time zone',
       'Relationship colours',
+      // AI PR A: whether AI is on for the project.
+      'AI',
     ]) {
       expect(section(name)).toBeInTheDocument()
     }

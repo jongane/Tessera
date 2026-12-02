@@ -20,25 +20,34 @@ import {
   type SuggestCodeQuery,
   suggestCodeQuerySchema,
 } from '@tessera/shared';
+import { AiService } from '../ai/ai.service.js';
 import { ProjectsService } from './projects.service.js';
 
 @Controller('projects')
 export class ProjectsController {
-  constructor(private readonly projects: ProjectsService) {}
+  constructor(
+    private readonly projects: ProjectsService,
+    private readonly ai: AiService,
+  ) {}
 
   // The projects the signed-in person is a member of, by name.
   @Get()
-  list(@CurrentUser() user: SignedInUser): Promise<Project[]> {
-    return this.projects.listProjectsForUser(user.id);
+  async list(@CurrentUser() user: SignedInUser): Promise<ProjectView[]> {
+    const projects = await this.projects.listProjectsForUser(user.id);
+    const on = await this.ai.enabledAmong(projects.map((p) => p.id));
+    return projects.map((p) => ({ ...p, aiEnabled: on.has(p.id) }));
   }
 
   // The person who creates a project becomes its admin.
   @Post()
-  create(
+  async create(
     @CurrentUser() user: SignedInUser,
     @Body(new ZodPipe(newProjectSchema)) body: NewProjectBody,
-  ): Promise<Project> {
-    return this.projects.createProject(user.id, body);
+  ): Promise<ProjectView> {
+    return {
+      ...(await this.projects.createProject(user.id, body)),
+      aiEnabled: false,
+    };
   }
 
   // For the "new project" form: the first free code made from a name.
@@ -54,16 +63,20 @@ export class ProjectsController {
   async findByCode(
     @CurrentUser() user: SignedInUser,
     @Param('code') code: string,
-  ): Promise<Project> {
-    return found(await this.projects.findProjectByCodeForUser(code, user.id));
+  ): Promise<ProjectView> {
+    return this.withAi(
+      found(await this.projects.findProjectByCodeForUser(code, user.id)),
+    );
   }
 
   @Get(':projectId')
   async find(
     @CurrentUser() user: SignedInUser,
     @Param('projectId', IdParam) projectId: string,
-  ): Promise<Project> {
-    return found(await this.projects.findProjectForUser(projectId, user.id));
+  ): Promise<ProjectView> {
+    return this.withAi(
+      found(await this.projects.findProjectForUser(projectId, user.id)),
+    );
   }
 
   // Admins only. The time zone is checked before anything is changed.
@@ -72,7 +85,7 @@ export class ProjectsController {
     @CurrentUser() user: SignedInUser,
     @Param('projectId', IdParam) projectId: string,
     @Body(new ZodPipe(projectChangesSchema)) body: ProjectChanges,
-  ): Promise<Project> {
+  ): Promise<ProjectView> {
     if (body.timeZone !== undefined) {
       await this.projects.setTimeZone(user.id, projectId, body.timeZone);
     }
@@ -86,9 +99,18 @@ export class ProjectsController {
         body.relationColours,
       );
     }
-    return found(await this.projects.findProjectForUser(projectId, user.id));
+    return this.withAi(
+      found(await this.projects.findProjectForUser(projectId, user.id)),
+    );
+  }
+
+  private async withAi(project: Project): Promise<ProjectView> {
+    return { ...project, aiEnabled: await this.ai.isEnabled(project.id) };
   }
 }
+
+// A project as the API sends it (the Project type in @tessera/shared).
+type ProjectView = Project & { aiEnabled: boolean };
 
 function found(project: Project | null): Project {
   if (!project) {

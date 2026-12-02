@@ -36,7 +36,8 @@ jobs:
   api:
     name: API
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The end-to-end suite alone takes about 10 minutes, so 10 was too tight.
+    timeout-minutes: 20
     # A throwaway PostgreSQL for the database and end-to-end tests.
     # Same version as docker-compose.yml.
     services:

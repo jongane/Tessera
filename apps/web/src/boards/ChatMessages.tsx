@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
   type UIEvent,
 } from 'react'
 import { useMe } from '../api/auth'
@@ -49,12 +50,16 @@ export default function ChatMessages({
   chat,
   projectId,
   outbox,
+  aboveBox,
   jumpTo,
   onJumped,
 }: {
   chat: Chat
   projectId: string
   outbox: MessageOutbox
+  // Shown above the message box (an AI summary). Given a way to post a text
+  // to this chat as an AI summary.
+  aboveBox?: (postSummary: (text: string) => void) => ReactNode
   // A message to bring into view, and what to do once that is done.
   jumpTo?: string
   onJumped?: () => void
@@ -76,9 +81,16 @@ export default function ChatMessages({
 
   function post(entry: OutgoingMessage) {
     outbox.update(entry, { status: 'sending', error: undefined })
-    saveNew(entry.id, entry.body, entry.files, (shown) =>
-      // Without a loaded list the saved message stays here until a reload.
-      shown ? outbox.remove(entry) : outbox.update(entry, { status: 'saved' }),
+    saveNew(
+      entry.id,
+      entry.body,
+      entry.files,
+      (shown) =>
+        // Without a loaded list the saved message stays here until a reload.
+        shown
+          ? outbox.remove(entry)
+          : outbox.update(entry, { status: 'saved' }),
+      entry.aiSummary,
     ).catch((error: unknown) =>
       outbox.update(entry, {
         status: 'failed',
@@ -90,6 +102,11 @@ export default function ChatMessages({
   function send(body: string, files?: FileInfo[]) {
     atBottom.current = true
     post(outbox.add(chat.id, body, files))
+  }
+
+  function sendSummary(text: string) {
+    atBottom.current = true
+    post(outbox.add(chat.id, text, undefined, true))
   }
 
   // Leaving the chat drops a message that was waiting for its files: nothing
@@ -121,6 +138,7 @@ export default function ChatMessages({
           deletedAt: null,
           author: me && { id: me.id, displayName: me.displayName },
           deletedBy: null,
+          isAiSummary: entry.aiSummary === true,
           files: entry.files ?? [],
         },
         outgoing: {
@@ -295,6 +313,7 @@ export default function ChatMessages({
     <div className="flex min-h-0 flex-1 flex-col">
       {body}
       <div className="border-t border-line p-3">
+        {aboveBox?.(sendSummary)}
         <MessageComposer chatId={chat.id} outbox={outbox} onSend={send} />
       </div>
     </div>
