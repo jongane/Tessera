@@ -111,15 +111,15 @@ The File table (migration `add_files`) holds a file's details. Its bytes are in 
 
 ### AI
 
-Migrations `ai_summaries` and `ai_request_stopped`; tested in `apps/api/src/ai/ai-tables.db-spec.ts`.
+Migrations `ai_summaries`, `ai_request_stopped` and `ai_request_capped`; tested in `apps/api/src/ai/ai-tables.db-spec.ts`.
 
 - **ProjectAiConfig** has one row per project, made the first time an admin switches AI on or off. No row means AI is off. `enabled_by_id` and `enabled_at` record who switched it on and when; they are only changed when AI is switched on. Deleting the project deletes the row; deleting the account that switched it on keeps the row and empties `enabled_by_id`.
 - **AiRequest** is the audit log: one row for each summary request that reached the AI. It holds who asked, which project and chat, which provider and model, how many characters were sent (`input_chars`) and written (`output_chars`), the outcome and when. It never holds the summary, the focus words or the chat text (agreed 2026-11-29). There is no screen for it yet; a project admin screen comes later.
   - `kind` is `chat_summary` or `project_question` (the second is for the next pull request and is not used yet).
-  - `outcome` is `ok` (the summary ended normally), `failed` (the AI service did not answer, or the text broke off), `declined` (the AI refused), `too_long` (the chat was too long to send; nothing was sent) or `stopped` (the person pressed Stop or closed the page; `output_chars` is what had been written by then, agreed 2026-11-30). A request that is under way is saved as `failed` and updated when it ends, so a crash does not leave it looking successful.
+  - `outcome` is `ok` (the summary ended normally), `failed` (the AI service did not answer, or the text broke off), `declined` (the AI refused), `too_long` (the chat was too long to send; nothing was sent, but it counts toward the hourly limit), `stopped` (the person pressed Stop or closed the page, also before any text; `output_chars` is what had been written by then, agreed 2026-11-30) or `capped` (the summary reached the 10,000-character cap and was cut short; agreed 2026-12-02). `failed` also covers an empty answer and a summary cut because AI was switched off. A request that is under way is saved as `failed` and updated when it ends, so a crash does not leave it looking successful.
   - Foreign keys: deleting a project deletes its rows; deleting a chat keeps them and empties `chat_id`; deleting an account keeps them and empties `user_id`.
   - An index on (`user_id`, `created_at`) serves the hourly limit, which counts a person's rows from the last hour in all projects, except `too_long` ones.
-- **`messages.is_ai_summary`** is set when a person posts an AI summary to the chat (the request has `aiSummary: true`, see [api.md](api.md)). The message is otherwise a normal message of that person, and can be edited and deleted like any other. The tag stays after an edit.
+- **`messages.is_ai_summary`** is set when a person posts an AI summary to the chat (the request has `aiSummary: true`, see [api.md](api.md)). The message is otherwise a normal message of that person, and can be edited and deleted like any other. Editing the message removes the tag (`is_ai_summary` goes back to false). The tag can only be set while AI is on for the project.
 
 ## Behaviour decided so far
 
