@@ -1,7 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import type { App } from 'supertest/types.js';
 import type { PrismaService } from '../src/prisma/prisma.service.js';
-import { AiDeclinedError } from '../src/ai/ai-provider.js';
+import { AiDeclinedError, AiLengthLimitError } from '../src/ai/ai-provider.js';
 import {
   aiRequests,
   aiScenario,
@@ -227,6 +227,116 @@ describe('AI summaries: output and switching off (e2e)', () => {
       expect(max).toBeTypeOf('number');
       expect(max).toBeGreaterThan(0);
       expect(max).toBeLessThanOrEqual(CAP);
+    });
+  });
+
+  describe('NUL characters in the AI’s text (review round 2)', () => {
+    // The markers are a NUL character and a word, so a NUL in the AI's own
+    // text is dropped: it can never forge a marker.
+    it('drops a NUL from the AI’s text, so “declined” after it is plain text and the outcome is ok', async () => {
+      const { cara, general } = await aiScenario(app, prisma);
+      provider.chunks = ['Fine.\u0000declined'];
+
+      const stream = await streamSummary(app, cara.agent, general.id);
+      const { text, cut } = await readAll(stream);
+
+      expect(stream.status).toBe(200);
+      expect(cut).toBe(false);
+      expect(text).toBe('Fine.declined');
+      await vi.waitFor(async () => {
+        expect((await aiRequests(prisma)).map((r) => r.outcome)).toEqual([
+          'ok',
+        ]);
+      });
+    });
+
+    it('drops a NUL that would forge the capped marker', async () => {
+      const { cara, general } = await aiScenario(app, prisma);
+      provider.chunks = ['Fine.', '\u0000', 'capped'];
+
+      const { text } = await readAll(
+        await streamSummary(app, cara.agent, general.id),
+      );
+
+      expect(text).toBe('Fine.capped');
+      await vi.waitFor(async () => {
+        expect((await aiRequests(prisma)).map((r) => r.outcome)).toEqual([
+          'ok',
+        ]);
+      });
+    });
+
+    it('works when the first piece is only a NUL', async () => {
+      const { cara, general } = await aiScenario(app, prisma);
+      provider.chunks = ['\u0000', 'Real text.'];
+
+      const stream = await streamSummary(app, cara.agent, general.id);
+      const { text } = await readAll(stream);
+
+      expect(stream.status).toBe(200);
+      expect(text).toBe('Real text.');
+    });
+
+    it('counts the 10,000-character cap after the NULs are dropped', async () => {
+      const { cara, general } = await aiScenario(app, prisma);
+      provider.chunks = ['a\u0000'.repeat(6000), 'b\u0000'.repeat(6000)];
+
+      const { text } = await readAll(
+        await streamSummary(app, cara.agent, general.id),
+      );
+
+      expect(text).toBe('a'.repeat(6000) + 'b'.repeat(4000) + '\u0000capped');
+      await vi.waitFor(async () => {
+        const rows = await aiRequests(prisma);
+        expect(rows[0]).toMatchObject({ outcome: 'capped', output_chars: CAP });
+      });
+    });
+
+    it('does not count the dropped NULs toward 10,000, so exactly 10,000 characters is ok', async () => {
+      const { cara, general } = await aiScenario(app, prisma);
+      provider.chunks = ['a\u0000'.repeat(10_000)];
+
+      const { text } = await readAll(
+        await streamSummary(app, cara.agent, general.id),
+      );
+
+      expect(text).toBe('a'.repeat(10_000));
+      await vi.waitFor(async () => {
+        const rows = await aiRequests(prisma);
+        expect(rows[0]).toMatchObject({ outcome: 'ok', output_chars: CAP });
+      });
+    });
+  });
+
+  describe('the AI service’s own length limit (decision 32)', () => {
+    // The provider says the service stopped for length with this error, after
+    // the text it did write. The server treats it like the cap.
+    it('ends with the capped marker and logs capped when the provider stops for length', async () => {
+      const { cara, general } = await aiScenario(app, prisma);
+      expect(AiLengthLimitError, 'AiLengthLimitError is exported').toBeTypeOf(
+        'function',
+      );
+      (provider as unknown as { summarise: unknown }).summarise =
+        async function* (): AsyncIterable<string> {
+          yield 'A long ';
+          yield 'summary';
+          throw new AiLengthLimitError();
+        };
+
+      const stream = await streamSummary(app, cara.agent, general.id);
+      const { text, cut } = await readAll(stream);
+
+      expect(stream.status).toBe(200);
+      expect(cut).toBe(false);
+      expect(text).toBe('A long summary\u0000capped');
+      await vi.waitFor(async () => {
+        const rows = await aiRequests(prisma);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+          outcome: 'capped',
+          output_chars: 'A long summary'.length,
+        });
+      });
     });
   });
 

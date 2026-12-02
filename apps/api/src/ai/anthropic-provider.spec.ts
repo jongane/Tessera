@@ -252,6 +252,36 @@ describe('AnthropicProvider', () => {
     expect(server!.seen[0]!.body).toMatchObject({ max_tokens: 16_000 });
   });
 
+  // Decision 32: the service stopped because it ran out of tokens, so the
+  // summary is cut short. The provider gives the text, then throws an error
+  // the server turns into the capped marker.
+  it('gives the text, then throws AiLengthLimitError, when the API stops for max_tokens', async () => {
+    const claude = await provider((_request, response) =>
+      stream(response, ['Half a ', 'summary'], 'max_tokens'),
+    );
+    const pieces: string[] = [];
+    let failure: unknown;
+
+    try {
+      for await (const piece of claude.summarise(input)) pieces.push(piece);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(pieces.join('')).toBe('Half a summary');
+    expect((failure as Error | undefined)?.name).toBe('AiLengthLimitError');
+  });
+
+  it('does not throw when the API stops normally (end_turn)', async () => {
+    const claude = await provider((_request, response) =>
+      stream(response, ['All of it.'], 'end_turn'),
+    );
+
+    expect((await collect(claude.summarise(input))).join('')).toBe(
+      'All of it.',
+    );
+  });
+
   // 3
   it('sends the instructions as the system prompt and the transcript as the message', async () => {
     const claude = await provider((_request, response) =>

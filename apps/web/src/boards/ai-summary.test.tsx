@@ -17,6 +17,7 @@ import {
   notSetUp,
   streamedSummary,
   summaryCutAfter,
+  watchSummaryRequest,
   wholeSummary,
 } from '../test/fake-ai'
 import { live } from '../test/fake-live'
@@ -356,29 +357,62 @@ describe('The summary panel (criterion 27)', () => {
 
   // 27
   it('keeps what was written and stops the writing when Stop is pressed', async () => {
-    const api = streamedSummary()
-    server.use(api.handler)
-    const { user } = await open()
-    await ask(user)
-    await waitFor(() => expect(api.requests).toHaveLength(1))
-    api.write('Half of the summary')
-    const panel = await summaryPanel()
-    await within(panel).findByText(/Half of the summary/)
+    const watch = watchSummaryRequest()
+    try {
+      const api = streamedSummary()
+      server.use(api.handler)
+      const { user } = await open()
+      await ask(user)
+      await waitFor(() => expect(api.requests).toHaveLength(1))
+      api.write('Half of the summary')
+      const panel = await summaryPanel()
+      await within(panel).findByText(/Half of the summary/)
+      expect(watch.aborted).toBe(false)
 
-    await user.click(within(panel).getByRole('button', { name: 'Stop' }))
+      await user.click(within(panel).getByRole('button', { name: 'Stop' }))
 
-    await waitFor(() =>
-      expect(
-        within(panel).queryByRole('button', { name: 'Stop' }),
-      ).not.toBeInTheDocument(),
-    )
-    api.write(' and then more that must not show')
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(panel).toHaveTextContent('Half of the summary')
-    expect(panel).not.toHaveTextContent('must not show')
-    // Stopping on purpose is not a failure.
-    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument()
+      // The request itself is cancelled, not only hidden.
+      expect(watch.aborted).toBe(true)
+      await waitFor(() =>
+        expect(
+          within(panel).queryByRole('button', { name: 'Stop' }),
+        ).not.toBeInTheDocument(),
+      )
+      api.write(' and then more that must not show')
+      expect(panel).toHaveTextContent('Half of the summary')
+      expect(panel).not.toHaveTextContent('must not show')
+      // Stopping on purpose is not a failure.
+      expect(within(panel).queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      watch.restore()
+    }
   })
+
+  // Review round 2. The connection breaks while a marker is half arrived: the
+  // panel shows the text before it, never the NUL or a piece of the marker.
+  it.each([
+    ['a NUL and part of the capped word', 'Half of it\u0000cap'],
+    ['a lone NUL', 'Half of it\u0000'],
+  ])(
+    'shows only the text before a half-arrived marker (%s) with the stopped-early message',
+    async (_name, arrived) => {
+      const cut = summaryCutAfter(arrived)
+      try {
+        const { user } = await open()
+        await ask(user)
+        const panel = await summaryPanel()
+
+        expect(await within(panel).findByRole('alert')).toHaveTextContent(
+          'The summary stopped early. Try again.',
+        )
+        expect(panel).toHaveTextContent('Half of it')
+        expect(panel.textContent).not.toContain('\u0000')
+        expect(panel).not.toHaveTextContent('cap')
+      } finally {
+        cut.restore()
+      }
+    },
+  )
 
   // 27, decision 19
   it('keeps the text so far and says "The summary stopped early. Try again." when the writing breaks off', async () => {

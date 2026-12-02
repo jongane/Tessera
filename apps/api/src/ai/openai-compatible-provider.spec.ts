@@ -130,13 +130,47 @@ describe('OpenAiCompatibleProvider', () => {
     });
   });
 
-  // Decision 27: local models do not think, so max_tokens follows the cap.
-  it('sends max_tokens of ceil(maxOutputChars / 3)', async () => {
+  // Decisions 27 and 32: a fixed max_tokens of 16000, like Anthropic's,
+  // whatever the output cap is (the server cuts the text at its own cap).
+  it('sends a fixed max_tokens of 16000, whatever the output cap is', async () => {
     const local = await provider(answer(['ok']));
 
     await collect(local.summarise({ ...input, maxOutputChars: 10_000 }));
 
-    expect(server!.seen[0]!.body).toMatchObject({ max_tokens: 3334 });
+    expect(server!.seen[0]!.body).toMatchObject({ max_tokens: 16_000 });
+  });
+
+  it('sends max_tokens of 16000 also when no output cap is given', async () => {
+    const local = await provider(answer(['ok']));
+
+    await collect(local.summarise(input));
+
+    expect(server!.seen[0]!.body).toMatchObject({ max_tokens: 16_000 });
+  });
+
+  // Decision 32: finish_reason "length" means the summary was cut short.
+  it('gives the text, then throws AiLengthLimitError, when the server finishes with "length"', async () => {
+    const local = await provider((_request, response) => {
+      startSse(response);
+      sse(response, delta('Half a '));
+      sse(response, delta('summary'));
+      sse(response, {
+        choices: [{ index: 0, delta: {}, finish_reason: 'length' }],
+      });
+      sse(response, '[DONE]');
+      response.end();
+    });
+    const pieces: string[] = [];
+    let failure: unknown;
+
+    try {
+      for await (const piece of local.summarise(input)) pieces.push(piece);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(pieces.join('')).toBe('Half a summary');
+    expect((failure as Error | undefined)?.name).toBe('AiLengthLimitError');
   });
 
   // 4

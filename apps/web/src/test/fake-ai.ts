@@ -117,3 +117,27 @@ export function summaryCutAfter(text: string) {
     })
   return { restore: () => spy.mockRestore() }
 }
+
+// Remembers the abort signal the app gave the summary request, so a test can
+// see that Stop really cancelled the request (and not only hid the text).
+// Call `restore()` when the test is done.
+export function watchSummaryRequest() {
+  const realFetch = globalThis.fetch
+  let signal: AbortSignal | undefined
+  const spy = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (url.includes('/summary')) {
+        signal =
+          init?.signal ?? (input instanceof Request ? input.signal : undefined)
+      }
+      return realFetch(input, init)
+    })
+  return {
+    get aborted() {
+      return signal?.aborted ?? false
+    },
+    restore: () => spy.mockRestore(),
+  }
+}
