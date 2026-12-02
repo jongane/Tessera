@@ -75,4 +75,35 @@ describe('AI summaries: too long, AI switched off during loading (e2e)', () => {
     expect(provider.calls).toHaveLength(0);
     expect(await aiRequests(prisma)).toHaveLength(0);
   });
+
+  it('answers 403 "AI is off", writes no audit row and sends nothing when AI is switched off while a chat with one message bigger than the limit is loading', async () => {
+    const scenario = await aiScenario(app, prisma);
+    const { cara, general, project } = scenario;
+    // One message alone is bigger than the 6000 allowed: no message fits.
+    await seedMessage(prisma, {
+      chatId: general.id,
+      authorId: scenario.ana.user.id,
+      body: 'blah '.repeat(1500),
+      at: '2026-11-01T09:00:00.000Z',
+    });
+
+    const original = prisma.message.findMany.bind(prisma.message);
+    let switchedOff = false;
+    vi.spyOn(prisma.message, 'findMany').mockImplementation(((args: never) => {
+      if (switchedOff) return original(args);
+      switchedOff = true;
+      return prisma.$executeRaw`UPDATE project_ai_configs SET enabled = false
+                     WHERE project_id = ${project.id}::uuid`.then(() =>
+        original(args),
+      );
+    }) as never);
+
+    const answer = await summarise(cara.agent, general.id);
+
+    expect(switchedOff).toBe(true);
+    expect(answer.status).toBe(403);
+    expect(answer.body.message).toBe('AI is off for this project.');
+    expect(provider.calls).toHaveLength(0);
+    expect(await aiRequests(prisma)).toHaveLength(0);
+  });
 });
