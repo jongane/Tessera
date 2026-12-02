@@ -5,7 +5,7 @@ import {
   startSse,
   type FakeServer,
 } from '../../test/support/fake-http-server.js';
-import { AiUnavailableError } from './ai-provider.js';
+import { AiDeclinedError, AiUnavailableError } from './ai-provider.js';
 import { OpenAiCompatibleProvider } from './openai-compatible-provider.js';
 
 // AI provider layer, PR A, acceptance criterion 4: the OpenAI-compatible
@@ -223,13 +223,35 @@ describe('OpenAiCompatibleProvider', () => {
   });
 });
 
-// Review round 3, decisions 40 and 41 (from the antagonist's proofs).
+// Decision 46: finish_reason "content_filter" means the server's filter
+// stopped the answer. It counts as declined, like Anthropic's refusal.
+describe('OpenAiCompatibleProvider (content filter)', () => {
+  it('throws AiDeclinedError when the server finishes with "content_filter"', async () => {
+    const local = await provider((_request, response) => {
+      startSse(response);
+      sse(response, {
+        choices: [{ index: 0, delta: {}, finish_reason: 'content_filter' }],
+      });
+      sse(response, '[DONE]');
+      response.end();
+    });
+
+    const attempt = collect(local.summarise(input));
+
+    await expect(attempt).rejects.toBeInstanceOf(AiDeclinedError);
+    await expect(attempt).rejects.toThrow(
+      'The AI declined to summarise this chat.',
+    );
+  });
+});
+
+// Decisions 40 and 41: edge cases of the stream format.
 describe('OpenAiCompatibleProvider (stream edge cases)', () => {
   // Server-sent events allow "data:" with no space after it (the space is
-  // optional in the SSE format). A server that ends with "data:[DONE]" makes
-  // the provider parse "[DONE]" as JSON, so a finished summary ends in
-  // AiUnavailableError: the web shows "The summary stopped early." under a
-  // complete text, and the audit row says "failed".
+  // optional in the SSE format). A server that ends with "data:[DONE]" must
+  // end the summary normally, not as a failure (the web would show "The
+  // summary stopped early." under a complete text, and the audit row would
+  // say "failed").
   it('ends normally when the server writes data:[DONE] without a space', async () => {
     const local = await provider((_request, response) => {
       startSse(response);
@@ -245,9 +267,9 @@ describe('OpenAiCompatibleProvider (stream edge cases)', () => {
   });
 
   // vLLM, LM Studio and others report a failure part-way through a stream as
-  // a data line holding {"error": ...} instead of a choice. The provider reads
-  // it as a chunk with no text and ends normally, so the half summary is shown
-  // as complete and logged "ok".
+  // a data line holding {"error": ...} instead of a choice. That must end in
+  // AiUnavailableError, not a normal end, so a half summary is never shown as
+  // complete or logged "ok".
   it('throws AiUnavailableError when the stream carries an error object after some text', async () => {
     const local = await provider((_request, response) => {
       startSse(response);
