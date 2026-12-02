@@ -128,7 +128,6 @@ export class MessagesService {
     }
     // Only a new summary is refused when AI is off; sending a saved one again
     // still answers with it.
-    if (isAiSummary) await this.requireAiOn(chatId);
     try {
       const row = await retryOnCollision(
         () =>
@@ -185,6 +184,8 @@ export class MessagesService {
     const message = await tx.message.create({
       data: { id, chatId, authorId: userId, body, isAiSummary },
     });
+    // Checked after the insert, so a switch-off during the save is seen.
+    if (isAiSummary) await this.requireAiOn(tx, chatId);
     await tx.file.updateMany({
       where: { id: { in: fileIds } },
       data: { messageId: message.id, pendingChatId: null },
@@ -316,13 +317,16 @@ export class MessagesService {
   }
 
   // The "AI summary" tag is only given while AI is on for the project.
-  private async requireAiOn(chatId: string): Promise<void> {
-    const chat = await this.prisma.chat.findUnique({
+  private async requireAiOn(
+    db: Prisma.TransactionClient,
+    chatId: string,
+  ): Promise<void> {
+    const chat = await db.chat.findUnique({
       where: { id: chatId },
       select: { board: { select: { projectId: true } } },
     });
     const config = chat
-      ? await this.prisma.projectAiConfig.findUnique({
+      ? await db.projectAiConfig.findUnique({
           where: { projectId: chat.board.projectId },
           select: { enabled: true },
         })
