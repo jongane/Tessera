@@ -149,7 +149,8 @@ export class ChatSummaryService {
       await this.requireAiStillOn(where.projectId);
     } catch (error) {
       run.end();
-      await this.close(requestId, 'FAILED', 0);
+      // Refused before any work: nothing is logged or counted.
+      await this.discard(requestId);
       throw error;
     }
     const chunks = provider
@@ -413,6 +414,14 @@ export class ChatSummaryService {
       .update({ where: { id }, data: { outcome, outputChars } })
       .catch((error: unknown) =>
         this.log.error(`Could not update the AI request log: ${String(error)}`),
+      );
+  }
+
+  private discard(id: string): Promise<unknown> {
+    return this.prisma.aiRequest
+      .delete({ where: { id } })
+      .catch((error: unknown) =>
+        this.log.error(`Could not delete the AI request log: ${String(error)}`),
       );
   }
 
