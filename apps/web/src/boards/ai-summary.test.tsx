@@ -433,6 +433,35 @@ describe('The summary panel (criterion 27)', () => {
     await expectNoAccessibilityProblems(panel)
   })
 
+  // Decision 29. When the 10,000-character cap stops the summary, the API ends
+  // the text with the marker NUL + "capped". The text stays; a note (a status,
+  // not an error alert) says it was cut short; Post to chat, Copy and Close stay.
+  it('keeps the text and says it reached the 10,000-character limit when the API ends with the capped marker', async () => {
+    const api = streamedSummary()
+    server.use(api.handler)
+    const { user } = await open()
+    await ask(user)
+    await waitFor(() => expect(api.requests).toHaveLength(1))
+    api.write('A long summary')
+    api.write('\u0000capped')
+    api.end()
+
+    const panel = await summaryPanel()
+    expect(await within(panel).findByRole('status')).toHaveTextContent(
+      'This summary reached the 10,000-character limit and was cut short.',
+    )
+    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument()
+    expect(panel).toHaveTextContent('A long summary')
+    expect(panel).not.toHaveTextContent('capped')
+    for (const name of ['Post to chat', 'Copy', 'Close']) {
+      expect(within(panel).getByRole('button', { name })).toBeVisible()
+    }
+    expect(
+      within(panel).queryByRole('button', { name: 'Stop' }),
+    ).not.toBeInTheDocument()
+    await expectNoAccessibilityProblems(panel)
+  })
+
   // Decision 26: the API cuts the stream when AI is switched off, so the
   // person sees the existing "stopped early" message, and the text so far.
   it('keeps the text so far and "The summary stopped early. Try again." when AI is switched off while it is written', async () => {
@@ -746,5 +775,35 @@ describe('AI switched off while the chat is open (criterion 31)', () => {
     expect(
       within(chatPanel()).getByText(/AI is on for this project/),
     ).toBeVisible()
+  })
+})
+
+describe('AI switched off with a summary on screen (decision 30)', () => {
+  // 30
+  it('hides Post to chat straight away, and keeps Copy and Close, when a signal says AI is now off', async () => {
+    const api = wholeSummary(SUMMARY)
+    server.use(api.handler)
+    const { user } = await open()
+    await ask(user)
+    const panel = await summaryPanel()
+    await within(panel).findByText(SUMMARY)
+    expect(
+      within(panel).getByRole('button', { name: 'Post to chat' }),
+    ).toBeVisible()
+    server.use(
+      http.get('/api/projects/by-code/WEB', () => HttpResponse.json(website)),
+      http.get(`/api/projects/${website.id}`, () => HttpResponse.json(website)),
+    )
+
+    await live.projectChanged()
+
+    await waitFor(() =>
+      expect(
+        within(panel).queryByRole('button', { name: 'Post to chat' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(within(panel).getByRole('button', { name: 'Copy' })).toBeVisible()
+    expect(within(panel).getByRole('button', { name: 'Close' })).toBeVisible()
+    expect(panel).toHaveTextContent(SUMMARY)
   })
 })

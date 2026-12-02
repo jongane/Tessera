@@ -112,7 +112,7 @@ export async function seedRequests(
     userId: string;
     count: number;
     minutesAgo?: number;
-    outcome?: 'ok' | 'failed' | 'declined' | 'too_long' | 'stopped';
+    outcome?: 'ok' | 'failed' | 'declined' | 'too_long' | 'stopped' | 'capped';
   },
 ): Promise<void> {
   // Written as SQL text so it works whether kind and outcome are enums or

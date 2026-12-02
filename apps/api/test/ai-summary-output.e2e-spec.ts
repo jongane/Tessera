@@ -179,28 +179,28 @@ describe('AI summaries: output and switching off (e2e)', () => {
   });
 
   describe('the length of a summary (decision 27)', () => {
-    // 27
-    it('stops the text at 10,000 characters', async () => {
+    // 27, 29. The cap ends the stream normally with the hidden capped marker
+    // (NUL, "capped") after the text, and the audit outcome is capped, not ok.
+    it('stops the text at 10,000 characters, ends with the capped marker and logs capped', async () => {
       const { cara, general } = await aiScenario(app, prisma);
       provider.chunks = ['a'.repeat(6000), 'b'.repeat(6000), 'c'.repeat(6000)];
 
       const stream = await streamSummary(app, cara.agent, general.id);
-      const { text } = await readAll(stream);
+      const { text, cut } = await readAll(stream);
 
-      expect(text.length).toBeLessThanOrEqual(CAP);
-      expect(text.length).toBeGreaterThan(9_000);
-      expect(text.startsWith('a'.repeat(6000) + 'b')).toBe(true);
-      expect(text).not.toContain('c');
+      expect(cut).toBe(false);
+      expect(text).toBe('a'.repeat(6000) + 'b'.repeat(4000) + '\u0000capped');
       await vi.waitFor(async () => {
         const rows = await aiRequests(prisma);
         expect(rows).toHaveLength(1);
-        expect(rows[0]!.output_chars).toBeLessThanOrEqual(CAP);
-        expect(rows[0]!.output_chars).toBeGreaterThan(9_000);
+        expect(rows[0]!.outcome).toBe('capped');
+        expect(rows[0]!.output_chars).toBe(CAP);
       });
     });
 
-    // 27
-    it('lets a summary of exactly 10,000 characters through whole', async () => {
+    // 27, 29. A summary that ends of itself at exactly the cap was not cut
+    // short: no marker, outcome ok.
+    it('lets a summary of exactly 10,000 characters through whole, with no marker, and logs ok', async () => {
       const { cara, general } = await aiScenario(app, prisma);
       provider.chunks = ['a'.repeat(5000), 'b'.repeat(5000)];
 
@@ -209,6 +209,12 @@ describe('AI summaries: output and switching off (e2e)', () => {
       );
 
       expect(text).toBe('a'.repeat(5000) + 'b'.repeat(5000));
+      await vi.waitFor(async () => {
+        const rows = await aiRequests(prisma);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]!.outcome).toBe('ok');
+        expect(rows[0]!.output_chars).toBe(CAP);
+      });
     });
 
     // 27
