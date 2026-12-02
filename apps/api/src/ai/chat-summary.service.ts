@@ -381,11 +381,18 @@ export class ChatSummaryService {
     });
   }
 
-  // Like reserve(): one person at a time, and refused when AI has been
-  // switched off meanwhile, with no row saved.
+  // Like reserve(): one person at a time. Refused with 429 when the person is
+  // already at the hourly limit, and refused when AI has been switched off
+  // meanwhile; in both cases no row is saved. A "too long" row counts too.
   private saveTooLong(where: Reservation, inputChars: number) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${where.userId}))`;
+      if (
+        (await this.countLastHour(tx, where.userId)) >=
+        this.settings.requestsPerHour
+      ) {
+        throw this.tooManyRequests();
+      }
       await this.requireAiStillOn(where.projectId, tx);
       return this.save(where, inputChars, 'TOO_LONG', tx);
     });
