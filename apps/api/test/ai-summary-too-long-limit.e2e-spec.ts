@@ -89,7 +89,7 @@ describe('AI summaries: too long requests and the hourly limit (e2e)', () => {
     );
     release();
     await holder;
-    const statuses = [(await first).status, (await second).status].sort();
+    const statuses = [(await first).status, (await second).status].sort((a, b) => a - b);
 
     expect(provider.calls).toHaveLength(0);
     expect(statuses).toEqual([413, 429]);
