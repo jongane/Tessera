@@ -107,6 +107,7 @@ export function ChatPanel({
               <SummaryPanel
                 summary={ai.summary}
                 projectId={project.id}
+                canPost={aiIsOn}
                 onStop={ai.stop}
                 onPost={() => {
                   post(ai.summary!.text)

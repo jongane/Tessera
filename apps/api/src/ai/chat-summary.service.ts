@@ -43,6 +43,8 @@ export const NOTHING_WRITTEN = 'The AI didn’t write anything. Try again.';
 // The text a summary ends with when the AI declined after some text. The web
 // app reads it (a NUL character cannot be in the text itself).
 export const DECLINED_MARKER = '\u0000declined';
+// The text a summary ends with when the 10,000-character cap stopped it.
+export const CAPPED_MARKER = '\u0000capped';
 // A summary always fits a message.
 export const MAX_OUTPUT_CHARS = 10_000;
 
@@ -76,7 +78,7 @@ interface Reservation {
   userId: string;
 }
 
-type Outcome = 'OK' | 'FAILED' | 'DECLINED' | 'STOPPED';
+type Outcome = 'OK' | 'FAILED' | 'DECLINED' | 'STOPPED' | 'CAPPED';
 
 // Summaries of a chat: the checks, the hourly limit, the audit row and the
 // stream from the provider. The summary is never saved, only the audit row
@@ -208,7 +210,7 @@ export class ChatSummaryService {
     }
   }
 
-  // Sends the text on until the AI ends, the cap is reached or the summary is
+  // Sends the text on until the AI ends, the cap is passed or the summary is
   // cut. A decline after text is written as a marker the web app reads, since
   // the status can no longer change.
   private async *relay(
@@ -227,12 +229,17 @@ export class ChatSummaryService {
         next = await this.nextText(chunks, run)
       ) {
         const room = MAX_OUTPUT_CHARS - written;
-        if (next.value.length >= room) {
+        if (next.value.length > room) {
+          // More text than fits: the cap stopped it, and a marker says so.
           const piece = cutAt(next.value, room);
           written += piece.length;
-          yield piece;
+          if (piece !== '') {
+            yield piece;
+          }
+          yield CAPPED_MARKER;
           await this.stopProvider(chunks, run);
-          break;
+          outcome = 'CAPPED';
+          return;
         }
         written += next.value.length;
         yield next.value;

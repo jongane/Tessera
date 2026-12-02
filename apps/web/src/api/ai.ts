@@ -26,9 +26,19 @@ export function useSetProjectAi(projectId: string) {
 }
 
 export const SUMMARY_DECLINED = "The AI declined to summarise this chat.";
-// The API ends the text with this when the AI declines after some text has
-// been written (a NUL character cannot be in a summary itself).
-const DECLINED_MARKER = "\u0000";
+export const SUMMARY_CAPPED =
+  "This summary reached the 10,000-character limit and was cut short.";
+// The API ends the text with a NUL character and a word (a NUL cannot be in a
+// summary itself): "declined" when the AI declined after some text was
+// written, "capped" when the 10,000-character limit stopped the summary.
+const MARKER_START = "\u0000";
+const CAPPED_WORD = "capped";
+
+// Whether what follows the NUL character is the capped word, or the start of
+// it (the marker may arrive in pieces).
+function isCappedStart(rest: string): boolean {
+  return CAPPED_WORD.startsWith(rest) || rest.startsWith(CAPPED_WORD);
+}
 
 export const SUMMARY_STOPPED_EARLY = "The summary stopped early. Try again.";
 
@@ -38,6 +48,8 @@ export interface SummaryState {
   status: "writing" | "done" | "stopped" | "failed";
   text: string;
   error?: string;
+  // The 10,000-character limit cut the text short.
+  capped?: boolean;
 }
 
 // One chat summary at a time: the text as it is written, Stop, and Close.
@@ -73,7 +85,8 @@ export function useChatSummary(chatId: string) {
           break;
         }
         text += decoder.decode(piece.value, { stream: true });
-        if (text.includes(DECLINED_MARKER)) {
+        const marker = text.indexOf(MARKER_START);
+        if (marker !== -1 && !isCappedStart(text.slice(marker + 1))) {
           // The half-written text is hidden for good.
           if (live()) {
             setSummary({ status: "failed", text: "", error: SUMMARY_DECLINED });
@@ -81,12 +94,20 @@ export function useChatSummary(chatId: string) {
           return;
         }
         if (live()) {
-          setSummary({ status: "writing", text });
+          setSummary({
+            status: "writing",
+            text: marker === -1 ? text : text.slice(0, marker),
+          });
         }
       }
       text += decoder.decode();
+      const marker = text.indexOf(MARKER_START);
       if (live()) {
-        setSummary({ status: "done", text });
+        setSummary(
+          marker === -1
+            ? { status: "done", text }
+            : { status: "done", text: text.slice(0, marker), capped: true },
+        );
       }
     } catch (error) {
       if (!live()) {

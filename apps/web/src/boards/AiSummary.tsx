@@ -3,7 +3,7 @@ import {
   type ChatSummaryRequest,
 } from '@tessera/shared'
 import { type FormEvent, useState } from 'react'
-import type { SummaryState } from '../api/ai'
+import { SUMMARY_CAPPED, type SummaryState } from '../api/ai'
 import { Alert } from '../ui/Alert'
 import { Button } from '../ui/Button'
 import { Dialog, DialogClose } from '../ui/Dialog'
@@ -104,17 +104,21 @@ export function SummariseDialog({
 export function SummaryPanel({
   summary,
   projectId,
+  canPost,
   onStop,
   onPost,
   onClose,
 }: {
   summary: SummaryState
   projectId: string
+  // False once AI is switched off for the project: nothing more from the AI
+  // goes into the chat, but the person can still copy the text.
+  canPost: boolean
   onStop: () => void
   onPost: () => void
   onClose: () => void
 }) {
-  const { status, text, error } = summary
+  const { status, text, error, capped } = summary
   const finished = status === 'done' || status === 'stopped'
   return (
     <section
@@ -127,6 +131,11 @@ export function SummaryPanel({
           <MessageBody markdown={text} projectId={projectId} />
         </div>
       )}
+      {capped && (
+        <p role="status" className="text-muted">
+          {SUMMARY_CAPPED}
+        </p>
+      )}
       {status === 'writing' && text === '' && (
         <p className="text-muted">Writing the summary…</p>
       )}
@@ -138,7 +147,7 @@ export function SummaryPanel({
         )}
         {finished && text !== '' && (
           <>
-            <Button onClick={onPost}>Post to chat</Button>
+            {canPost && <Button onClick={onPost}>Post to chat</Button>}
             <Button variant="secondary" onClick={() => copy(text)}>
               Copy
             </Button>

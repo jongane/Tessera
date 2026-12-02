@@ -634,6 +634,7 @@ enum AiRequestOutcome {
   DECLINED @map("declined")
   TOO_LONG @map("too_long")
   STOPPED  @map("stopped")
+  CAPPED   @map("capped")
 
   @@map("ai_request_outcome")
 }
