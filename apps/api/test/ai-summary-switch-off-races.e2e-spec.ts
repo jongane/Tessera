@@ -74,9 +74,9 @@ describe('AI summaries: switching AI off during a request (e2e)', () => {
     expect(provider.calls).toHaveLength(0);
     expect(answer.status).toBe(403);
     expect(answer.body.message).toBe('AI is off for this project.');
-    expect((await aiRequests(prisma)).map((r) => r.outcome)).not.toContain(
-      'ok',
-    );
+    // Decision 37: refused at the AI re-check, so nothing is logged and it
+    // does not count toward the hourly limit.
+    expect(await aiRequests(prisma)).toHaveLength(0);
   });
 
   // Decision 31. "Sending the same message again answers with the one already saved"

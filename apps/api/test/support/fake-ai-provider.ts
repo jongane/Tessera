@@ -1,5 +1,6 @@
 import {
   AiDeclinedError,
+  AiLengthLimitError,
   AiUnavailableError,
   type AiProvider,
 } from '../../src/ai/ai-provider.js';
@@ -32,8 +33,11 @@ export class FakeAiProvider implements AiProvider {
   // 'ok' streams the chunks; 'declined' and 'unavailable' throw before any
   // text is written. 'fails-midway' streams the first chunk, then (after the
   // gate, if there is one) throws AiUnavailableError, as when the AI service
-  // drops out while the summary is being written.
-  mode: 'ok' | 'declined' | 'unavailable' | 'fails-midway' = 'ok';
+  // drops out while the summary is being written. 'length-limit' throws
+  // AiLengthLimitError before any text, as when the AI service stops for its
+  // own length limit without having written anything.
+  mode: 'ok' | 'declined' | 'unavailable' | 'fails-midway' | 'length-limit' =
+    'ok';
   // While set, the stream waits for it after the first chunk, so a test can
   // look at what the person has received so far.
   gate: Promise<void> | null = null;
@@ -78,6 +82,9 @@ export class FakeAiProvider implements AiProvider {
     }
     if (this.mode === 'unavailable') {
       throw new AiUnavailableError();
+    }
+    if (this.mode === 'length-limit') {
+      throw new AiLengthLimitError();
     }
     const gate = this.gate;
     let first = true;

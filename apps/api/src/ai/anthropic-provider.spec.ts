@@ -388,3 +388,27 @@ describe('AnthropicProvider', () => {
     expect((error as Error).message).not.toContain('test-key');
   }, 30_000);
 });
+
+// Review round 3, decision 39 (from the antagonist's proof). Decision 32: the provider's own
+// length stop is treated like the cap. The Anthropic API has a second length
+// stop, "model_context_window_exceeded" (the SDK's StopReason type lists
+// it): the answer was cut because the context window filled up. The provider
+// ends quietly, so the cut-short text is shown and logged as complete ("ok").
+describe('AnthropicProvider (model_context_window_exceeded)', () => {
+  it('throws AiLengthLimitError after the text when the API stops for model_context_window_exceeded', async () => {
+    const claude = await provider((_request, response) =>
+      stream(response, ['Half a ', 'summary'], 'model_context_window_exceeded'),
+    );
+    const pieces: string[] = [];
+    let failure: unknown;
+
+    try {
+      for await (const piece of claude.summarise(input)) pieces.push(piece);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(pieces.join('')).toBe('Half a summary');
+    expect((failure as Error | undefined)?.name).toBe('AiLengthLimitError');
+  });
+});

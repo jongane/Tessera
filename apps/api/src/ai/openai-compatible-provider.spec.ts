@@ -222,3 +222,52 @@ describe('OpenAiCompatibleProvider', () => {
     await expect(collect(local.summarise(input))).rejects.toThrow(UNAVAILABLE);
   });
 });
+
+// Review round 3, decisions 40 and 41 (from the antagonist's proofs).
+describe('OpenAiCompatibleProvider (stream edge cases)', () => {
+  // Server-sent events allow "data:" with no space after it (the space is
+  // optional in the SSE format). A server that ends with "data:[DONE]" makes
+  // the provider parse "[DONE]" as JSON, so a finished summary ends in
+  // AiUnavailableError: the web shows "The summary stopped early." under a
+  // complete text, and the audit row says "failed".
+  it('ends normally when the server writes data:[DONE] without a space', async () => {
+    const local = await provider((_request, response) => {
+      startSse(response);
+      response.write(`data:${JSON.stringify(delta('All of it.'))}\n\n`);
+      response.write(
+        `data:${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
+      );
+      response.write('data:[DONE]\n\n');
+      response.end();
+    });
+
+    expect((await collect(local.summarise(input))).join('')).toBe('All of it.');
+  });
+
+  // vLLM, LM Studio and others report a failure part-way through a stream as
+  // a data line holding {"error": ...} instead of a choice. The provider reads
+  // it as a chunk with no text and ends normally, so the half summary is shown
+  // as complete and logged "ok".
+  it('throws AiUnavailableError when the stream carries an error object after some text', async () => {
+    const local = await provider((_request, response) => {
+      startSse(response);
+      sse(response, delta('Half a '));
+      sse(response, {
+        error: { message: 'The model crashed', type: 'server_error' },
+      });
+      sse(response, '[DONE]');
+      response.end();
+    });
+    const pieces: string[] = [];
+    let failure: unknown;
+
+    try {
+      for await (const piece of local.summarise(input)) pieces.push(piece);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(pieces.join('')).toBe('Half a ');
+    expect(failure).toBeInstanceOf(AiUnavailableError);
+  });
+});

@@ -310,8 +310,10 @@ describe('AI summaries: output and switching off (e2e)', () => {
 
   describe('the AI service’s own length limit (decision 32)', () => {
     // The provider says the service stopped for length with this error, after
-    // the text it did write. The server treats it like the cap.
-    it('ends with the capped marker and logs capped when the provider stops for length', async () => {
+    // the text it did write. The server treats it like the cap: outcome
+    // capped, but its own marker (decision 39), so the web app can say whose
+    // limit it was.
+    it('ends with the limit marker and logs capped when the provider stops for length', async () => {
       const { cara, general } = await aiScenario(app, prisma);
       expect(AiLengthLimitError, 'AiLengthLimitError is exported').toBeTypeOf(
         'function',
@@ -328,7 +330,7 @@ describe('AI summaries: output and switching off (e2e)', () => {
 
       expect(stream.status).toBe(200);
       expect(cut).toBe(false);
-      expect(text).toBe('A long summary\u0000capped');
+      expect(text).toBe('A long summary\u0000limit');
       await vi.waitFor(async () => {
         const rows = await aiRequests(prisma);
         expect(rows).toHaveLength(1);
@@ -337,6 +339,35 @@ describe('AI summaries: output and switching off (e2e)', () => {
           output_chars: 'A long summary'.length,
         });
       });
+    });
+  });
+
+  describe('the AI service’s length stop before any text (decision 35)', () => {
+    it('gives 502 "The AI didn’t write anything. Try again." and logs failed with 0 characters', async () => {
+      const { cara, general } = await aiScenario(app, prisma);
+      provider.mode = 'length-limit';
+
+      const response = await summarise(cara.agent, general.id);
+
+      expect(response.status).toBe(502);
+      expect(response.body.message).toBe(NOTHING);
+      const rows = await aiRequests(prisma);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ outcome: 'failed', output_chars: 0 });
+    });
+
+    it('counts it toward the hourly limit', async () => {
+      const { cara, general, project } = await aiScenario(app, prisma);
+      provider.mode = 'length-limit';
+      await seedRequests(prisma, {
+        projectId: project.id,
+        chatId: general.id,
+        userId: cara.user.id,
+        count: 29,
+      });
+
+      await summarise(cara.agent, general.id).expect(502);
+      await summarise(cara.agent, general.id).expect(429);
     });
   });
 
