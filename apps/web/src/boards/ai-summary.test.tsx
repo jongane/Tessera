@@ -498,6 +498,36 @@ describe('The summary panel (criterion 27)', () => {
     await expectNoAccessibilityProblems(panel)
   })
 
+  // Decision 39, the half-arrived rule. The stream ENDS CLEANLY (no network
+  // error) on a half-arrived marker: not a capped or limit summary, so the
+  // panel shows the text before the NUL and says it stopped early.
+  it.each([
+    ['part of the capped word', 'Half of it\u0000cap'],
+    ['part of the limit word', 'Half of it\u0000lim'],
+    ['a lone NUL', 'Half of it\u0000'],
+  ])(
+    'shows the text before the marker and "The summary stopped early. Try again." when the stream ends cleanly on %s',
+    async (_name, arrived) => {
+      const api = streamedSummary()
+      server.use(api.handler)
+      const { user } = await open()
+      await ask(user)
+      await waitFor(() => expect(api.requests).toHaveLength(1))
+      api.write(arrived)
+      api.end()
+
+      const panel = await summaryPanel()
+      expect(await within(panel).findByRole('alert')).toHaveTextContent(
+        'The summary stopped early. Try again.',
+      )
+      expect(panel).toHaveTextContent('Half of it')
+      expect(panel.textContent).not.toContain('\u0000')
+      expect(panel).not.toHaveTextContent('cap')
+      expect(panel).not.toHaveTextContent('lim')
+      expect(within(panel).queryByRole('status')).not.toBeInTheDocument()
+    },
+  )
+
   // Decision 39. When the AI service's own length limit stops the summary,
   // the API ends the text with NUL + "limit" (not "capped"), so the note
   // names the AI's limit and not ours.
