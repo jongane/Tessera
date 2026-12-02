@@ -122,11 +122,13 @@ export class MessagesService {
     isAiSummary = false,
   ): Promise<{ message: MessageView; created: boolean }> {
     await this.findVisibleChat(userId, chatId);
-    if (isAiSummary) await this.requireAiOn(chatId);
     if (id !== undefined) {
       const saved = await this.findSentOrNothing(userId, chatId, id);
       if (saved) return { message: saved, created: false };
     }
+    // Only a new summary is refused when AI is off; sending a saved one again
+    // still answers with it.
+    if (isAiSummary) await this.requireAiOn(chatId);
     try {
       const row = await retryOnCollision(
         () =>

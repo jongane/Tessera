@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import {
   AiDeclinedError,
+  AiLengthLimitError,
   AiUnavailableError,
   type AiProvider,
   type SummariseInput,
@@ -31,6 +32,7 @@ export class AnthropicProvider implements AiProvider {
 
   async *summarise(input: SummariseInput): AsyncIterable<string> {
     let refused = false;
+    let tooLong = false;
     try {
       const events = await this.client.messages.create(
         {
@@ -55,6 +57,11 @@ export class AnthropicProvider implements AiProvider {
           event.delta.stop_reason === 'refusal'
         ) {
           refused = true;
+        } else if (
+          event.type === 'message_delta' &&
+          event.delta.stop_reason === 'max_tokens'
+        ) {
+          tooLong = true;
         }
       }
     } catch (error) {
@@ -67,6 +74,9 @@ export class AnthropicProvider implements AiProvider {
     }
     if (refused) {
       throw new AiDeclinedError();
+    }
+    if (tooLong) {
+      throw new AiLengthLimitError();
     }
   }
 }

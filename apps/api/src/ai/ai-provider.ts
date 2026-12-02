@@ -37,3 +37,12 @@ export class AiUnavailableError extends Error {
     this.name = 'AiUnavailableError';
   }
 }
+
+// The AI stopped because it reached its own length limit, so the text so far
+// is cut short. Thrown after that text has been given.
+export class AiLengthLimitError extends Error {
+  constructor() {
+    super('The AI reached its length limit.');
+    this.name = 'AiLengthLimitError';
+  }
+}

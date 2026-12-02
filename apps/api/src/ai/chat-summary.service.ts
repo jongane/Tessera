@@ -20,6 +20,7 @@ import { AI_NOT_SET_UP } from './ai.service.js';
 import {
   AI_PROVIDER,
   AiDeclinedError,
+  AiLengthLimitError,
   type AiProvider,
   AiUnavailableError,
 } from './ai-provider.js';
@@ -140,6 +141,15 @@ export class ChatSummaryService {
 
     const requestId = await this.reserve(where, inputChars);
     const run = this.running.start(where.projectId, signal);
+    // AI may have been switched off while the row was being saved. The run is
+    // already registered, so a later switch-off cuts it.
+    try {
+      await this.requireAiStillOn(where.projectId);
+    } catch (error) {
+      run.end();
+      await this.close(requestId, 'FAILED', 0);
+      throw error;
+    }
     const chunks = provider
       .summarise({
         instructions,
@@ -154,6 +164,10 @@ export class ChatSummaryService {
     } catch (error) {
       run.end();
       await this.close(requestId, this.outcomeOf(error, signal), 0);
+      if (error instanceof AiLengthLimitError && !signal.aborted) {
+        // Cut short before any visible text: the same as an empty answer.
+        throw new BadGatewayException(NOTHING_WRITTEN);
+      }
       throw this.refusal(error, signal);
     }
     if (first.done) {
@@ -251,6 +265,11 @@ export class ChatSummaryService {
         outcome = 'STOPPED';
         throw error;
       }
+      if (error instanceof AiLengthLimitError && !run.wasCut()) {
+        outcome = 'CAPPED';
+        yield CAPPED_MARKER;
+        return;
+      }
       if (error instanceof AiDeclinedError && !run.wasCut()) {
         outcome = 'DECLINED';
         yield DECLINED_MARKER;
@@ -293,14 +312,18 @@ export class ChatSummaryService {
     return chat;
   }
 
-  private async requireAiOn(chat: ChatRow): Promise<AiProvider> {
+  private async requireAiStillOn(projectId: string): Promise<void> {
     const config = await this.prisma.projectAiConfig.findUnique({
-      where: { projectId: chat.board.projectId },
+      where: { projectId },
       select: { enabled: true },
     });
     if (!config?.enabled) {
       throw new ForbiddenException(AI_IS_OFF);
     }
+  }
+
+  private async requireAiOn(chat: ChatRow): Promise<AiProvider> {
+    await this.requireAiStillOn(chat.board.projectId);
     if (this.provider === null) {
       throw new ServiceUnavailableException(AI_NOT_SET_UP);
     }

@@ -1,8 +1,12 @@
 import {
+  AiLengthLimitError,
   AiUnavailableError,
   type AiProvider,
   type SummariseInput,
 } from './ai-provider.js';
+
+// Fixed, like Anthropic's; the server cuts the text at its own character cap.
+const MAX_OUTPUT_TOKENS = 16_000;
 
 export interface OpenAiCompatibleOptions {
   model: string;
@@ -30,9 +34,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
           body: JSON.stringify({
             model: this.options.model,
             stream: true,
-            ...(input.maxOutputChars === undefined
-              ? {}
-              : { max_tokens: Math.ceil(input.maxOutputChars / 3) }),
+            max_tokens: MAX_OUTPUT_TOKENS,
             messages: [
               { role: 'system', content: input.instructions },
               { role: 'user', content: input.transcript },
@@ -46,7 +48,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
       }
       yield* textOf(response.body);
     } catch (error) {
-      if (input.signal?.aborted) {
+      if (input.signal?.aborted || error instanceof AiLengthLimitError) {
         throw error;
       }
       throw new AiUnavailableError();
@@ -60,30 +62,40 @@ async function* textOf(
 ): AsyncIterable<string> {
   const decoder = new TextDecoder();
   let buffered = '';
+  const state = { tooLong: false };
   for await (const part of body) {
     buffered += decoder.decode(part, { stream: true });
     const lines = buffered.split('\n');
     buffered = lines.pop() ?? '';
     for (const line of lines) {
-      const text = textInLine(line);
+      const text = textInLine(line, state);
       if (text) {
         yield text;
       }
     }
   }
-  const last = textInLine(buffered + decoder.decode());
+  const last = textInLine(buffered + decoder.decode(), state);
   if (last) {
     yield last;
   }
+  if (state.tooLong) {
+    throw new AiLengthLimitError();
+  }
 }
 
-function textInLine(line: string): string {
+function textInLine(line: string, state: { tooLong: boolean }): string {
   const data = line.trim();
   if (!data.startsWith('data:') || data === 'data: [DONE]') {
     return '';
   }
   const chunk = JSON.parse(data.slice(5)) as {
-    choices?: { delta?: { content?: string | null } }[];
+    choices?: {
+      delta?: { content?: string | null };
+      finish_reason?: string | null;
+    }[];
   };
+  if (chunk.choices?.[0]?.finish_reason === 'length') {
+    state.tooLong = true;
+  }
   return chunk.choices?.[0]?.delta?.content ?? '';
 }

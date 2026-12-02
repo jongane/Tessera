@@ -40,11 +40,6 @@ export function summaryInstructions(focus: string | undefined): string {
   return `${BASE_INSTRUCTIONS}\nCover only the parts of the chat that are about these words, and leave out the rest: ${JSON.stringify(focus)}`;
 }
 
-// A person cannot close or open the markers from inside a message.
-function asData(text: string): string {
-  return text.replace(/<(?=\/?(?:chat|card)\b)/gi, '&lt;');
-}
-
 // One message as one line of JSON: its text can never look like another
 // message. "<" is escaped so nothing in it can close the <chat> block.
 export function messageLine(message: TranscriptMessage): string {
@@ -69,34 +64,24 @@ function dueText(card: CardDetails): string | null {
   return card.dueHasTime ? iso : iso.slice(0, 10);
 }
 
+// The card as one line of JSON, sealed like a message: nothing in it can add
+// a field of its own or close the <card> block.
 export function cardBlock(card: CardDetails): string {
-  const lines = [
-    `Title: ${card.title}`,
-    `Column: ${card.columnName}`,
-    `Priority: ${card.priority.toLowerCase()}`,
-    `Completed: ${card.isComplete ? 'yes' : 'no'}`,
-  ];
-  const due = dueText(card);
-  if (due) {
-    lines.push(`Due: ${due}`);
-  }
-  if (card.estimateMinutes !== null) {
-    lines.push(`Estimate: ${card.estimateMinutes} minutes`);
-  }
-  if (card.labels.length > 0) {
-    lines.push(`Labels: ${card.labels.join(', ')}`);
-  }
-  if (card.assignees.length > 0) {
-    lines.push(`Assigned to: ${card.assignees.join(', ')}`);
-  }
-  if (card.description) {
-    lines.push(`Description: ${card.description}`);
-  }
-  for (const list of card.checklists) {
-    lines.push(`Checklist "${list.name}":`);
-    for (const item of list.items) {
-      lines.push(`- [${item.isDone ? 'x' : ' '}] ${item.text}`);
-    }
-  }
-  return ['<card>', ...lines.map(asData), '</card>'].join('\n');
+  const line = JSON.stringify({
+    title: card.title,
+    column: card.columnName,
+    priority: card.priority.toLowerCase(),
+    completed: card.isComplete,
+    due: dueText(card),
+    estimate:
+      card.estimateMinutes === null ? null : `${card.estimateMinutes} minutes`,
+    labels: card.labels,
+    assignees: card.assignees,
+    description: card.description,
+    checklists: card.checklists.map((list) => ({
+      name: list.name,
+      items: list.items.map((item) => ({ text: item.text, done: item.isDone })),
+    })),
+  }).replace(/</g, '\\u003c');
+  return ['<card>', line, '</card>'].join('\n');
 }
