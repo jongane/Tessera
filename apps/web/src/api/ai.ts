@@ -28,16 +28,22 @@ export function useSetProjectAi(projectId: string) {
 export const SUMMARY_DECLINED = 'The AI declined to summarise this chat.'
 export const SUMMARY_CAPPED =
   'This summary reached the 10,000-character limit and was cut short.'
+export const SUMMARY_LIMITED =
+  'This summary reached the AI’s length limit and was cut short.'
 // The API ends the text with a NUL character and a word (a NUL cannot be in a
 // summary itself): "declined" when the AI declined after some text was
-// written, "capped" when the 10,000-character limit stopped the summary.
+// written, "capped" when the 10,000-character limit stopped the summary,
+// "limit" when the AI's own length limit did.
 const MARKER_START = '\u0000'
 const CAPPED_WORD = 'capped'
+const LIMIT_WORD = 'limit'
 
-// Whether what follows the NUL character is the capped word, or the start of
-// it (the marker may arrive in pieces).
-function isCappedStart(rest: string): boolean {
-  return CAPPED_WORD.startsWith(rest) || rest.startsWith(CAPPED_WORD)
+// Whether what follows the NUL character is a length word, or the start of
+// one (the marker may arrive in pieces).
+function isLengthStart(rest: string): boolean {
+  return [CAPPED_WORD, LIMIT_WORD].some(
+    (word) => word.startsWith(rest) || rest.startsWith(word),
+  )
 }
 
 export const SUMMARY_STOPPED_EARLY = 'The summary stopped early. Try again.'
@@ -50,6 +56,8 @@ export interface SummaryState {
   error?: string
   // The 10,000-character limit cut the text short.
   capped?: boolean
+  // The AI's own length limit cut the text short.
+  limited?: boolean
 }
 
 // One chat summary at a time: the text as it is written, Stop, and Close.
@@ -86,7 +94,7 @@ export function useChatSummary(chatId: string) {
         }
         text += decoder.decode(piece.value, { stream: true })
         const marker = text.indexOf(MARKER_START)
-        if (marker !== -1 && !isCappedStart(text.slice(marker + 1))) {
+        if (marker !== -1 && !isLengthStart(text.slice(marker + 1))) {
           // The half-written text is hidden for good.
           if (live()) {
             setSummary({ status: 'failed', text: '', error: SUMMARY_DECLINED })
@@ -103,10 +111,20 @@ export function useChatSummary(chatId: string) {
       text += decoder.decode()
       const marker = text.indexOf(MARKER_START)
       if (live()) {
+        const rest = text.slice(marker + 1)
+        const before = text.slice(0, marker)
         setSummary(
           marker === -1
             ? { status: 'done', text }
-            : { status: 'done', text: text.slice(0, marker), capped: true },
+            : rest.startsWith(LIMIT_WORD)
+              ? { status: 'done', text: before, limited: true }
+              : rest.startsWith(CAPPED_WORD)
+                ? { status: 'done', text: before, capped: true }
+                : {
+                    status: 'failed',
+                    text: before,
+                    error: SUMMARY_STOPPED_EARLY,
+                  },
         )
       }
     } catch (error) {

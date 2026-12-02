@@ -3,7 +3,7 @@ import {
   type ChatSummaryRequest,
 } from '@tessera/shared'
 import { type FormEvent, useState } from 'react'
-import { SUMMARY_CAPPED, type SummaryState } from '../api/ai'
+import { SUMMARY_CAPPED, SUMMARY_LIMITED, type SummaryState } from '../api/ai'
 import { Alert } from '../ui/Alert'
 import { Button } from '../ui/Button'
 import { Dialog, DialogClose } from '../ui/Dialog'
@@ -118,7 +118,7 @@ export function SummaryPanel({
   onPost: () => void
   onClose: () => void
 }) {
-  const { status, text, error, capped } = summary
+  const { status, text, error, capped, limited } = summary
   const finished = status === 'done' || status === 'stopped'
   return (
     <section
@@ -134,6 +134,11 @@ export function SummaryPanel({
       {capped && (
         <p role="status" className="text-muted">
           {SUMMARY_CAPPED}
+        </p>
+      )}
+      {limited && (
+        <p role="status" className="text-muted">
+          {SUMMARY_LIMITED}
         </p>
       )}
       {status === 'writing' && text === '' && (
