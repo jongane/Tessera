@@ -40,8 +40,8 @@ describe('AI summaries: too long requests and the hourly limit (e2e)', () => {
   // docs/api.md: "The limit is checked twice: once early, and again together
   // with saving the audit row, one person at a time, so two requests made at
   // the same moment cannot both slip under it." and a too_long row "does
-  // count toward the hourly limit". saveTooLong() takes the person's lock but
-  // never counts, so two too-long requests at once (here: both waiting for
+  // count toward the hourly limit". saveTooLong() must count again under the
+  // person's lock, so two too-long requests at once (here: both waiting for
   // the lock, held by another request of Cara's) must not both get 413: with
   // 29 rows and a limit of 30, one gets 413 and the other 429.
   it('lets at most the limit of too-long requests through when two arrive at once', async () => {
@@ -76,6 +76,8 @@ describe('AI summaries: too long requests and the hourly limit (e2e)', () => {
     );
     await isHeld;
 
+    // Calling .then makes supertest send the request now, so both are
+    // queued behind the held lock before the wait below.
     const first = summarise(cara.agent, general.id).then((r) => r);
     const second = summarise(cara.agent, general.id).then((r) => r);
     await vi.waitFor(
